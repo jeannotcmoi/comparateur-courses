@@ -54,47 +54,55 @@ def clean_query_words(label):
     return " ".join(dedup[:6])
 
 def extract_price_from_web(query, store, factor, unit, code=""):
-    # 1. Vérifier d'abord Open Prices si on a un code-barres
-    if code:
-        try:
-            r_op = requests.get(f"https://openfoodfacts.org{code}&page_size=20", timeout=4).json()
-            brand_low = (store.get("brand_kw") or store["name"]).lower().split()[0]
-            for it in r_op.get("items", []):
-                loc_name = ((it.get("location") or {}).get("osm_name") or "").lower()
-                price = it.get("price")
-                if price and price > 0 and brand_low in loc_name:
-                    u_p = round(float(price) / factor, 2) if factor > 0 else float(price)
-                    return {"label": f"Relevé {float(price):.2f} €", "unit_price": u_p, "unit": unit}
-        except Exception:
-            pass
+    api_key = os.environ.get("SERPER_API_KEY", "").strip()
+    if not api_key:
+        return None
 
-    # 2. Recherche web élargie sur l'enseigne
     clean_q = clean_query_words(query)
-    brand_kw = store.get("brand_kw") or store["name"].split()[0]
-    headers = {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
-        "Accept-Language": "fr-FR,fr;q=0.9"
-    }
-    search_terms = urllib.parse.quote(f"{brand_kw} {clean_q} prix €")
+    brand_kw = (store.get("brand_kw") or store["name"].split()[0]).lower()
+    country_code = "be" if store.get("country") == "BE" else "fr"
+    headers = {"X-API-KEY": api_key, "Content-Type": "application/json"}
+
+    # 1. Interrogation Google Shopping officiel (BE ou FR) pour obtenir les prix réels
     try:
-        resp = requests.get(f"https://duckduckgo.com{search_terms}", headers=headers, timeout=6)
-        text = re.sub(r'<[^>]+>', ' ', resp.text)
-        # Chercher prix direct au kg/L
-        um = re.search(r'(\d+[.,]\d{2})\s?€\s?/\s?(kg|l|litre)', text, re.IGNORECASE)
-        if um:
-            val = float(um.group(1).replace(",", "."))
-            if 0.2 <= val <= 300.0:
-                return {"label": f"Web ({val:.2f} €/{unit})", "unit_price": val, "unit": unit}
-        # Chercher prix unitaire/paquet
-        pm = re.findall(r'(\d+[.,]\d{2})\s?€|€\s?(\d+[.,]\d{2})', text)
-        for m in pm[:6]:
-            val = float((m[0] or m[1]).replace(",", "."))
-            if 0.30 <= val <= 120.0:
-                u_price = round(val / factor, 2) if factor > 0 else val
-                return {"label": f"Web {val:.2f} €", "unit_price": u_price, "unit": unit}
+        payload = {"q": f"{brand_kw} {clean_q}", "gl": country_code, "hl": "fr", "num": 10}
+        res = requests.post("https://serper.dev", headers=headers, json=payload, timeout=6).json()
+        for item in res.get("shopping", []):
+            source = (item.get("source") or "").lower()
+            title = item.get("title") or ""
+            price_str = str(item.get("price") or "")
+            if brand_kw.split()[0] in source or brand_kw.split()[0] in title.lower():
+                m = re.search(r'(\d+[.,]\d{2})', price_str)
+                if m:
+                    val = float(m.group(1).replace(",", "."))
+                    if 0.20 <= val <= 150.0:
+                        u_price = round(val / factor, 2) if factor > 0 else val
+                        return {"label": f"{title[:32]} ({val:.2f} €)", "unit_price": u_price, "unit": unit}
+    except Exception:
+        pass
+
+    # 2. Secours via Google Search classique sur le domaine du magasin
+    try:
+        domain = store.get("domain", "")
+        q_search = f"site:{domain} {clean_q}" if domain else f"{brand_kw} {clean_q} prix"
+        res2 = requests.post("https://serper.dev", headers=headers, json={"q": q_search, "gl": country_code, "hl": "fr", "num": 5}, timeout=6).json()
+        for org in res2.get("organic", []):
+            snippet = f"{org.get('title', '')} {org.get('snippet', '')}"
+            um = re.search(r'(\d+[.,]\d{2})\s?€\s?/\s?(kg|l|litre)', snippet, re.IGNORECASE)
+            if um:
+                val = float(um.group(1).replace(",", "."))
+                if 0.20 <= val <= 300.0:
+                    return {"label": f"Catalogue ({val:.2f} €/{unit})", "unit_price": val, "unit": unit}
+            pm = re.search(r'(\d+[.,]\d{2})\s?€|€\s?(\d+[.,]\d{2})', snippet)
+            if pm:
+                val = float((pm.group(1) or pm.group(2)).replace(",", "."))
+                if 0.25 <= val <= 120.0:
+                    u_price = round(val / factor, 2) if factor > 0 else val
+                    return {"label": f"Catalogue ({val:.2f} €)", "unit_price": u_price, "unit": unit}
     except Exception:
         pass
     return None
+
 
 def search_catalog_and_web(query, stores):
     q = urllib.parse.quote(query)
