@@ -9,15 +9,15 @@ app = Flask(__name__)
 DATA_FILE = "courses_render.json"
 
 DEFAULT_STORES = [
-    {"id": "colruyt_cuesmes", "name": "Colruyt Cuesmes", "country": "BE", "domain": "collectandgo.be", "search_url": "https://collectandgo.be", "active": True},
-    {"id": "delhaize_frameries", "name": "Delhaize Frameries", "country": "BE", "domain": "delhaize.be", "search_url": "https://delhaize.be", "active": True},
-    {"id": "bioplanet_mons", "name": "Bio-Planet Mons", "country": "BE", "domain": "bioplanet.be", "search_url": "https://bioplanet.be", "active": True},
-    {"id": "carrefour_be", "name": "Carrefour Frameries", "country": "BE", "domain": "carrefour.be", "search_url": "https://carrefour.be", "active": True},
-    {"id": "intermarche_be", "name": "Intermarché Frameries", "country": "BE", "domain": "intermarche.be", "search_url": "https://intermarche.be", "active": True},
-    {"id": "match_bavay", "name": "Match Bavay", "country": "FR", "domain": "supermarchesmatch.fr", "search_url": "https://supermarchesmatch.fr", "active": True},
-    {"id": "carrefour_bavay", "name": "Carrefour Bavay", "country": "FR", "domain": "carrefour.fr", "search_url": "https://carrefour.fr", "active": True},
-    {"id": "leclerc_feignies", "name": "E.Leclerc Feignies", "country": "FR", "domain": "e.leclerc", "search_url": "https://e.leclerc", "active": True},
-    {"id": "biocoop_maubeuge", "name": "Biocoop Maubeuge", "country": "FR", "domain": "biocoop.fr", "search_url": "https://biocoop.fr", "active": True}
+    {"id": "colruyt_cuesmes", "name": "Colruyt Cuesmes", "brand_kw": "Colruyt", "country": "BE", "domain": "collectandgo.be", "search_url": "https://collectandgo.be", "active": True},
+    {"id": "delhaize_frameries", "name": "Delhaize Frameries", "brand_kw": "Delhaize", "country": "BE", "domain": "delhaize.be", "search_url": "https://delhaize.be", "active": True},
+    {"id": "bioplanet_mons", "name": "Bio-Planet Mons", "brand_kw": "Bio-Planet", "country": "BE", "domain": "bioplanet.be", "search_url": "https://bioplanet.be", "active": True},
+    {"id": "carrefour_be", "name": "Carrefour Frameries", "brand_kw": "Carrefour Belgique", "country": "BE", "domain": "carrefour.be", "search_url": "https://carrefour.be", "active": True},
+    {"id": "intermarche_be", "name": "Intermarché Frameries", "brand_kw": "Intermarché Belgique", "country": "BE", "domain": "intermarche.be", "search_url": "https://intermarche.be", "active": True},
+    {"id": "match_bavay", "name": "Match Bavay", "brand_kw": "Supermarché Match", "country": "FR", "domain": "supermarchesmatch.fr", "search_url": "https://supermarchesmatch.fr", "active": True},
+    {"id": "carrefour_bavay", "name": "Carrefour Bavay", "brand_kw": "Carrefour France", "country": "FR", "domain": "carrefour.fr", "search_url": "https://carrefour.fr", "active": True},
+    {"id": "leclerc_feignies", "name": "E.Leclerc Feignies", "brand_kw": "E.Leclerc", "country": "FR", "domain": "e.leclerc", "search_url": "https://e.leclerc", "active": True},
+    {"id": "biocoop_maubeuge", "name": "Biocoop Maubeuge", "brand_kw": "Biocoop", "country": "FR", "domain": "biocoop.fr", "search_url": "https://biocoop.fr", "active": True}
 ]
 
 def load_data():
@@ -31,11 +31,9 @@ def save_data(data):
         json.dump(data, f, ensure_ascii=False, indent=2)
 
 def parse_quantity_to_kg_or_l(qty_str):
-    if not qty_str:
-        return 1.0, "pièce"
+    if not qty_str: return 1.0, "pièce"
     m = re.search(r'(\d+(?:[.,]\d+)?)\s*(kg|g|gr|l|ml|cl)\b', str(qty_str), re.IGNORECASE)
-    if not m:
-        return 1.0, "pièce"
+    if not m: return 1.0, "pièce"
     val = float(m.group(1).replace(",", "."))
     u = m.group(2).lower()
     if u in ["g", "gr"] and val > 0: return val / 1000.0, "kg"
@@ -45,68 +43,82 @@ def parse_quantity_to_kg_or_l(qty_str):
     if u == "l" and val > 0: return val, "L"
     return 1.0, "pièce"
 
-def extract_price_from_web(query, store_domain, factor, unit):
-    """Recherche libre sur le web (débloquée sur Render) pour récupérer le prix public de l'enseigne."""
-    if not store_domain:
-        return None
-    headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"}
-    q = urllib.parse.quote(f"site:{store_domain} {query} €")
-    url = f"https://duckduckgo.com{q}"
+def clean_query_words(label):
+    # Supprime les parenthèses et les mots répétés (ex: "Coca-Cola Coca-Cola Original (1 L)" -> "Coca-Cola Original 1 L")
+    txt = re.sub(r'[()]', ' ', label)
+    words = txt.split()
+    dedup = []
+    for w in words:
+        if not dedup or w.lower() != dedup[-1].lower():
+            dedup.append(w)
+    return " ".join(dedup[:6])
+
+def extract_price_from_web(query, store, factor, unit, code=""):
+    # 1. Vérifier d'abord Open Prices si on a un code-barres
+    if code:
+        try:
+            r_op = requests.get(f"https://openfoodfacts.org{code}&page_size=20", timeout=4).json()
+            brand_low = (store.get("brand_kw") or store["name"]).lower().split()[0]
+            for it in r_op.get("items", []):
+                loc_name = ((it.get("location") or {}).get("osm_name") or "").lower()
+                price = it.get("price")
+                if price and price > 0 and brand_low in loc_name:
+                    u_p = round(float(price) / factor, 2) if factor > 0 else float(price)
+                    return {"label": f"Relevé {float(price):.2f} €", "unit_price": u_p, "unit": unit}
+        except Exception:
+            pass
+
+    # 2. Recherche web élargie sur l'enseigne
+    clean_q = clean_query_words(query)
+    brand_kw = store.get("brand_kw") or store["name"].split()[0]
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
+        "Accept-Language": "fr-FR,fr;q=0.9"
+    }
+    search_terms = urllib.parse.quote(f"{brand_kw} {clean_q} prix €")
     try:
-        resp = requests.get(url, headers=headers, timeout=6)
+        resp = requests.get(f"https://duckduckgo.com{search_terms}", headers=headers, timeout=6)
         text = re.sub(r'<[^>]+>', ' ', resp.text)
-        # 1. Chercher d'abord un prix direct au kg/L
+        # Chercher prix direct au kg/L
         um = re.search(r'(\d+[.,]\d{2})\s?€\s?/\s?(kg|l|litre)', text, re.IGNORECASE)
         if um:
             val = float(um.group(1).replace(",", "."))
             if 0.2 <= val <= 300.0:
                 return {"label": f"Web ({val:.2f} €/{unit})", "unit_price": val, "unit": unit}
-        # 2. Sinon chercher le prix du paquet et diviser par le facteur kg/L
+        # Chercher prix unitaire/paquet
         pm = re.findall(r'(\d+[.,]\d{2})\s?€|€\s?(\d+[.,]\d{2})', text)
-        for m in pm[:5]:
+        for m in pm[:6]:
             val = float((m[0] or m[1]).replace(",", "."))
-            if 0.25 <= val <= 120.0:
+            if 0.30 <= val <= 120.0:
                 u_price = round(val / factor, 2) if factor > 0 else val
-                return {"label": f"Paquet {val:.2f} €", "unit_price": u_price, "unit": unit}
+                return {"label": f"Web {val:.2f} €", "unit_price": u_price, "unit": unit}
     except Exception:
         pass
     return None
 
 def search_catalog_and_web(query, stores):
     q = urllib.parse.quote(query)
-    domains = ["world.openfoodfacts.org", "world.openbeautyfacts.org"]
-    seen_codes = set()
-    grouped = {}
-
-    for dom in domains:
-        url = f"https://{dom}/cgi/search.pl?search_terms={q}&search_simple=1&action=process&json=1&page_size=8"
+    seen_codes, grouped = set(), {}
+    for dom in ["world.openfoodfacts.org", "world.openbeautyfacts.org"]:
         try:
-            resp = requests.get(url, headers={"User-Agent": "ComparateurBEFR/3.0"}, timeout=6)
-            raw = resp.json()
-            for p in raw.get("products", []):
+            resp = requests.get(f"https://{dom}/cgi/search.pl?search_terms={q}&search_simple=1&action=process&json=1&page_size=8", headers={"User-Agent": "ComparateurBEFR/3.0"}, timeout=6)
+            for p in resp.json().get("products", []):
                 code = p.get("code")
                 name = (p.get("product_name_fr") or p.get("product_name") or "").strip()
                 brand_raw = (p.get("brands") or "Autre marque").split(",")[0].strip()
                 qty = (p.get("quantity") or "").strip()
-                if not name or not code or code in seen_codes:
-                    continue
+                if not name or not code or code in seen_codes: continue
                 seen_codes.add(code)
                 brand = brand_raw.title() if brand_raw else "Autre marque"
-                label = f"{brand} {name} ({qty})" if qty else f"{brand} {name}"
+                # Éviter de répéter la marque si elle est déjà dans le nom du produit
+                clean_name = name if name.lower().startswith(brand.lower()) else f"{brand} {name}"
+                label = f"{clean_name} ({qty})" if qty else clean_name
                 factor, unit = parse_quantity_to_kg_or_l(qty)
-                item = {
-                    "code": code, "brand": brand, "label": label,
-                    "factor": factor, "unit": unit, "results": {},
-                    "best_price": None, "best_store": None
-                }
-                grouped.setdefault(brand, []).append(item)
+                grouped.setdefault(brand, []).append({"code": code, "brand": brand, "label": label, "factor": factor, "unit": unit, "results": {}})
         except Exception:
             pass
+    return [{"brand": b, "items": grouped[b][:4]} for b in sorted(grouped.keys())]
 
-    output = []
-    for brand in sorted(grouped.keys()):
-        output.append({"brand": brand, "items": grouped[brand][:4]})
-    return output
 
 HTML_PAGE = """<!DOCTYPE html>
 <html lang="fr"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
