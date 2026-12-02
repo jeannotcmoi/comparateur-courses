@@ -58,42 +58,33 @@ def extract_price_from_web(query, store, factor, unit, code=""):
     if not api_key:
         return {"label": "⚠️ Clé SERPER manquante", "unit_price": 0.0, "unit": unit}
 
-    # On garde uniquement les 3 premiers mots clés (sans grammage ni parenthèses) pour maximiser les résultats Google
     raw_words = re.sub(r'[()]', ' ', query).split()
     short_q = " ".join([w for w in raw_words if not re.match(r'^\d+(ml|g|l|kg|cl)$', w, re.I)][:3])
     brand_kw = (store.get("brand_kw") or store["name"].split()[0]).lower()
     country_code = "be" if store.get("country") == "BE" else "fr"
     headers = {"X-API-KEY": api_key, "Content-Type": "application/json"}
 
-    # 1. Google Shopping (BE ou FR) : on prend le premier prix valide trouvé pour ce produit dans le pays
     try:
-        res = requests.post("https://serper.dev", headers=headers, json={"q": f"{brand_kw} {short_q}", "gl": country_code, "hl": "fr", "num": 8}, timeout=7).json()
-        if "message" in res and "Unauthorized" in str(res["message"]):
-            return {"label": "⚠️ Clé SERPER invalide", "unit_price": 0.0, "unit": unit}
-        for item in res.get("shopping", []):
-            price_str = str(item.get("price") or "")
-            source = item.get("source") or brand_kw.title()
-            m = re.search(r'(\d+[.,]\d{1,2})', price_str)
-            if m:
-                val = float(m.group(1).replace(",", "."))
-                if 0.20 <= val <= 150.0:
-                    u_price = round(val / factor, 2) if factor > 0 else val
-                    return {"label": f"{source[:18]} ({val:.2f} €)", "unit_price": u_price, "unit": unit}
-    except Exception:
-        pass
-    try:
-        q2 = f"{brand_kw} {short_q} prix"
-        res2 = requests.post("https://serper.dev", headers=headers, json={"q": q2, "gl": country_code, "hl": "fr", "num": 6}, timeout=7).json()
-        for org in res2.get("organic", []):
+        q = f"{brand_kw} {short_q} prix"
+        resp = requests.post("https://serper.dev", headers=headers, json={"q": q, "gl": country_code, "hl": "fr", "num": 8}, timeout=8)
+        if resp.status_code != 200:
+            return {"label": f"HTTP {resp.status_code}: {resp.text[:18]}", "unit_price": 0.0, "unit": unit}
+        data = resp.json()
+        for org in data.get("organic", []):
             snippet = f"{org.get('title', '')} {org.get('snippet', '')}"
+            um = re.search(r'(\d+[.,]\d{2})\s?€\s?/\s?(kg|l|litre)', snippet, re.IGNORECASE)
+            if um:
+                val = float(um.group(1).replace(",", "."))
+                if 0.15 <= val <= 300.0:
+                    return {"label": f"{brand_kw.title()} ({val:.2f} €/{unit})", "unit_price": val, "unit": unit}
             pm = re.search(r'(\d+[.,]\d{2})\s?(?:€|eur|euros)', snippet, re.IGNORECASE)
             if pm:
                 val = float(pm.group(1).replace(",", "."))
                 if 0.25 <= val <= 120.0:
                     u_price = round(val / factor, 2) if factor > 0 else val
-                    return {"label": f"Web {brand_kw.title()} ({val:.2f} €)", "unit_price": u_price, "unit": unit}
+                    return {"label": f"{brand_kw.title()} ({val:.2f} €)", "unit_price": u_price, "unit": unit}
     except Exception as e:
-        return {"label": f"Err2: {str(e)[:18]}", "unit_price": 0.0, "unit": unit}
+        return {"label": f"Err: {str(e)[:20]}", "unit_price": 0.0, "unit": unit}
 
     return {"label": f"Rien ({short_q})", "unit_price": 0.0, "unit": unit}
 
