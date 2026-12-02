@@ -1,1 +1,329 @@
+from flask import Flask, request, jsonify, render_template_string
+import requests
+import urllib.parse
+import re
+import json
+import os
+
+app = Flask(__name__)
+DATA_FILE = "courses_render.json"
+
+DEFAULT_STORES = [
+    {"id": "colruyt_cuesmes", "name": "Colruyt Cuesmes", "country": "BE", "domain": "collectandgo.be", "search_url": "https://collectandgo.be", "active": True},
+    {"id": "delhaize_frameries", "name": "Delhaize Frameries", "country": "BE", "domain": "delhaize.be", "search_url": "https://delhaize.be", "active": True},
+    {"id": "bioplanet_mons", "name": "Bio-Planet Mons", "country": "BE", "domain": "bioplanet.be", "search_url": "https://bioplanet.be", "active": True},
+    {"id": "carrefour_be", "name": "Carrefour Frameries", "country": "BE", "domain": "carrefour.be", "search_url": "https://carrefour.be", "active": True},
+    {"id": "intermarche_be", "name": "Intermarché Frameries", "country": "BE", "domain": "intermarche.be", "search_url": "https://intermarche.be", "active": True},
+    {"id": "match_bavay", "name": "Match Bavay", "country": "FR", "domain": "supermarchesmatch.fr", "search_url": "https://supermarchesmatch.fr", "active": True},
+    {"id": "carrefour_bavay", "name": "Carrefour Bavay", "country": "FR", "domain": "carrefour.fr", "search_url": "https://carrefour.fr", "active": True},
+    {"id": "leclerc_feignies", "name": "E.Leclerc Feignies", "country": "FR", "domain": "e.leclerc", "search_url": "https://e.leclerc", "active": True},
+    {"id": "biocoop_maubeuge", "name": "Biocoop Maubeuge", "country": "FR", "domain": "biocoop.fr", "search_url": "https://biocoop.fr", "active": True}
+]
+
+def load_data():
+    if os.path.exists(DATA_FILE):
+        with open(DATA_FILE, "r", encoding="utf-8") as f:
+            return json.load(f)
+    return {"stores": DEFAULT_STORES, "products": []}
+
+def save_data(data):
+    with open(DATA_FILE, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
+
+def parse_quantity_to_kg_or_l(qty_str):
+    if not qty_str:
+        return 1.0, "pièce"
+    m = re.search(r'(\d+(?:[.,]\d+)?)\s*(kg|g|gr|l|ml|cl)\b', str(qty_str), re.IGNORECASE)
+    if not m:
+        return 1.0, "pièce"
+    val = float(m.group(1).replace(",", "."))
+    u = m.group(2).lower()
+    if u in ["g", "gr"] and val > 0: return val / 1000.0, "kg"
+    if u == "kg" and val > 0: return val, "kg"
+    if u == "ml" and val > 0: return val / 1000.0, "L"
+    if u == "cl" and val > 0: return val / 100.0, "L"
+    if u == "l" and val > 0: return val, "L"
+    return 1.0, "pièce"
+
+def extract_price_from_web(query, store_domain, factor, unit):
+    """Recherche libre sur le web (débloquée sur Render) pour récupérer le prix public de l'enseigne."""
+    if not store_domain:
+        return None
+    headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"}
+    q = urllib.parse.quote(f"site:{store_domain} {query} €")
+    url = f"https://duckduckgo.com{q}"
+    try:
+        resp = requests.get(url, headers=headers, timeout=6)
+        text = re.sub(r'<[^>]+>', ' ', resp.text)
+        # 1. Chercher d'abord un prix direct au kg/L
+        um = re.search(r'(\d+[.,]\d{2})\s?€\s?/\s?(kg|l|litre)', text, re.IGNORECASE)
+        if um:
+            val = float(um.group(1).replace(",", "."))
+            if 0.2 <= val <= 300.0:
+                return {"label": f"Web ({val:.2f} €/{unit})", "unit_price": val, "unit": unit}
+        # 2. Sinon chercher le prix du paquet et diviser par le facteur kg/L
+        pm = re.findall(r'(\d+[.,]\d{2})\s?€|€\s?(\d+[.,]\d{2})', text)
+        for m in pm[:5]:
+            val = float((m[0] or m[1]).replace(",", "."))
+            if 0.25 <= val <= 120.0:
+                u_price = round(val / factor, 2) if factor > 0 else val
+                return {"label": f"Paquet {val:.2f} €", "unit_price": u_price, "unit": unit}
+    except Exception:
+        pass
+    return None
+
+def search_catalog_and_web(query, stores):
+    q = urllib.parse.quote(query)
+    domains = ["world.openfoodfacts.org", "world.openbeautyfacts.org"]
+    seen_codes = set()
+    grouped = {}
+
+    for dom in domains:
+        url = f"https://{dom}/cgi/search.pl?search_terms={q}&search_simple=1&action=process&json=1&page_size=8"
+        try:
+            resp = requests.get(url, headers={"User-Agent": "ComparateurBEFR/3.0"}, timeout=6)
+            raw = resp.json()
+            for p in raw.get("products", []):
+                code = p.get("code")
+                name = (p.get("product_name_fr") or p.get("product_name") or "").strip()
+                brand_raw = (p.get("brands") or "Autre marque").split(",")[0].strip()
+                qty = (p.get("quantity") or "").strip()
+                if not name or not code or code in seen_codes:
+                    continue
+                seen_codes.add(code)
+                brand = brand_raw.title() if brand_raw else "Autre marque"
+                label = f"{brand} {name} ({qty})" if qty else f"{brand} {name}"
+                factor, unit = parse_quantity_to_kg_or_l(qty)
+                item = {
+                    "code": code, "brand": brand, "label": label,
+                    "factor": factor, "unit": unit, "results": {},
+                    "best_price": None, "best_store": None
+                }
+                grouped.setdefault(brand, []).append(item)
+        except Exception:
+            pass
+
+    output = []
+    for brand in sorted(grouped.keys()):
+        output.append({"brand": brand, "items": grouped[brand][:4]})
+    return output
+
+HTML_PAGE = """<!DOCTYPE html>
+<html lang="fr"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Comparateur Temps Réel BE/FR</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 0; background: #f1f5f9; color: #0f172a; padding-bottom: 60px; }
+  header { background: #1e3a8a; color: white; padding: 15px 20px; font-weight: 700; font-size: 1.15rem; }
+  .wrap { max-width: 1250px; margin: 0 auto; padding: 15px; }
+  .card { background: white; border-radius: 12px; padding: 16px; margin-bottom: 16px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); }
+  .search-bar { display: flex; gap: 10px; }
+  input[type=text] { flex: 1; padding: 12px; border: 2px solid #cbd5e1; border-radius: 8px; font-size: 1rem; }
+  button { background: #1e3a8a; color: white; border: none; padding: 12px 18px; border-radius: 8px; font-weight: 700; cursor: pointer; }
+  button.btn-green { background: #15803d; }
+  button:disabled { opacity: 0.6; }
+  .brand-group { border: 1px solid #cbd5e1; border-radius: 10px; margin-top: 12px; overflow: hidden; }
+  .brand-title { background: #e2e8f0; padding: 8px 14px; font-weight: 800; color: #1e3a8a; font-size: 0.95rem; }
+  .cand-row { display: flex; align-items: center; justify-content: space-between; padding: 10px 14px; border-top: 1px solid #e2e8f0; background: white; gap: 10px; }
+  .table-box { overflow-x: auto; background: white; border-radius: 12px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); }
+  table { width: 100%; border-collapse: collapse; min-width: 900px; }
+  th, td { padding: 10px 8px; border-bottom: 1px solid #e2e8f0; text-align: center; vertical-align: top; }
+  th { background: #f8fafc; font-size: 0.85rem; }
+  td:first-child, th:first-child { text-align: left; position: sticky; left: 0; background: white; font-weight: 700; border-right: 2px solid #e2e8f0; min-width: 190px; }
+  th:first-child { background: #f8fafc; }
+  .best { background: #dcfce7 !important; }
+  .prod-label { font-size: 0.76rem; color: #334155; font-weight: 600; display: block; margin-bottom: 3px; }
+  .main-price { font-weight: 800; font-size: 1.05rem; color: #0f172a; display: block; }
+  .best .main-price { color: #15803d; }
+  .link-btn { display: inline-block; margin-top: 6px; font-size: 0.72rem; color: #2563eb; text-decoration: none; background: #eff6ff; padding: 3px 6px; border-radius: 4px; border: 1px solid #bfdbfe; }
+  .tag { font-size: 0.7rem; padding: 2px 5px; border-radius: 4px; font-weight: 700; }
+  .be { background: #fef08a; color: #854d0e; }
+  .fr { background: #dbeafe; color: #1e40af; }
+  .store-chip { display: inline-flex; align-items: center; gap: 6px; background: #e2e8f0; padding: 6px 10px; border-radius: 20px; margin: 4px; font-size: 0.85rem; cursor: pointer; }
+  .store-chip.active { background: #1e3a8a; color: white; }
+</style></head><body>
+<header>🛒 Comparateur Temps Réel • Render Edition (BE / FR)</header>
+<div class="wrap">
+  <div class="card">
+    <div class="search-bar">
+      <input type="text" id="prodInput" placeholder="Ex: dentifrice, beurre, Président La Motte, Spa Reine..." onkeypress="if(event.key==='Enter') searchCatalog()">
+      <button id="searchBtn" onclick="searchCatalog()">🔍 Rechercher</button>
+    </div>
+    <div id="status" style="margin-top:8px; font-size:0.85rem; color:#2563eb; font-weight:600;"></div>
+    <div id="candidatesBox"></div>
+  </div>
+  <div class="table-box"><table><thead id="tHead"></thead><tbody id="tBody"></tbody></table></div>
+  <div class="card" style="margin-top:20px;">
+    <strong>🏪 Magasins actifs (cliquez pour activer/désactiver) :</strong>
+    <div id="storeChips" style="margin-top:10px;"></div>
+    <div style="display:flex; gap:8px; margin-top:12px; flex-wrap:wrap;">
+      <input type="text" id="newStoreName" placeholder="Nom magasin (ex: Cora Hornu)" style="max-width:200px;">
+      <select id="newStoreCountry" style="padding:10px; border-radius:8px; border:1px solid #cbd5e1;"><option value="BE">🇧🇪 Belgique</option><option value="FR">🇫🇷 France</option></select>
+      <input type="text" id="newStoreDomain" placeholder="Site web (ex: cora.be)" style="max-width:180px;">
+      <button onclick="addStore()">+ Ajouter magasin</button>
+    </div>
+  </div>
+</div>
+<script>
+let state = { stores: [], products: [] };
+let lastSearchGroups = [];
+
+async function loadState() { const r = await fetch('/api/data'); state = await r.json(); render(); }
+
+async function searchCatalog() {
+  const inp = document.getElementById('prodInput'), btn = document.getElementById('searchBtn'), st = document.getElementById('status'), box = document.getElementById('candidatesBox');
+  const q = inp.value.trim();
+  if (!q) return;
+  btn.disabled = true; st.textContent = "⏳ Recherche des marques et modèles..."; box.innerHTML = "";
+  const r = await fetch('/api/search_catalog', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ query: q }) });
+  lastSearchGroups = await r.json();
+  btn.disabled = false;
+
+  if (lastSearchGroups.length === 0) {
+    st.textContent = "Aucune référence exacte trouvée. Ajoutez-le directement pour lancer la recherche web :";
+    box.innerHTML = `<div class="cand-row"><span>${q}</span><button class="btn-green" onclick='addDirect("${q.replace(/"/g, "&quot;")}")'>🔍 Chercher les prix web</button></div>`;
+    return;
+  }
+
+  st.textContent = "✅ Cochez les modèles souhaités puis cliquez sur 'Chercher les prix dans mes magasins' :";
+  let html = '';
+  lastSearchGroups.forEach((grp, gIdx) => {
+    html += `<div class="brand-group"><div class="brand-title">🏷️ Marque : ${grp.brand}</div>`;
+    grp.items.forEach((it, iIdx) => {
+      html += `<div class="cand-row">
+        <label style="display:flex;align-items:center;gap:10px;cursor:pointer;flex:1;">
+          <input type="checkbox" class="cand-chk" data-g="${gIdx}" data-i="${iIdx}" style="width:20px;height:20px;">
+          <span><strong>${it.label}</strong> <small style="color:#64748b;">(Comparaison au ${it.unit})</small></span>
+        </label>
+      </div>`;
+    });
+    html += `</div>`;
+  });
+  html += `<div style="margin-top:12px;text-align:right;"><button id="fetchBtn" class="btn-green" onclick="addSelected()">🔍 Chercher les prix dans mes magasins</button></div>`;
+  box.innerHTML = html;
+}
+
+async function addSelected() {
+  const chks = document.querySelectorAll('.cand-chk:checked');
+  if (chks.length === 0) return alert("Cochez au moins un modèle.");
+  const btn = document.getElementById('fetchBtn'), st = document.getElementById('status');
+  btn.disabled = true; st.textContent = "⏳ Interrogation du web en cours pour récupérer les prix...";
+  const selected = [];
+  chks.forEach(c => { selected.push(lastSearchGroups[c.dataset.g].items[c.dataset.i]); });
+  const r = await fetch('/api/add_selected', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ items: selected }) });
+  state = await r.json();
+  document.getElementById('prodInput').value = '';
+  document.getElementById('candidatesBox').innerHTML = '';
+  st.textContent = "✅ Prix récupérés !";
+  render();
+}
+
+async function addDirect(label) {
+  const st = document.getElementById('status');
+  st.textContent = "⏳ Interrogation du web en cours...";
+  const r = await fetch('/api/add_selected', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ items: [{ label, factor: 1, unit: "kg/L" }] }) });
+  state = await r.json();
+  document.getElementById('prodInput').value = '';
+  document.getElementById('candidatesBox').innerHTML = '';
+  st.textContent = "✅ Terminé !";
+  render();
+}
+
+async function toggleStore(id) { const r = await fetch('/api/toggle_store', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ id }) }); state = await r.json(); render(); }
+async function addStore() {
+  const name = document.getElementById('newStoreName').value.trim(), country = document.getElementById('newStoreCountry').value, domain = document.getElementById('newStoreDomain').value.trim();
+  if (!name) return;
+  const r = await fetch('/api/add_store', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ name, country, domain }) });
+  state = await r.json(); document.getElementById('newStoreName').value = ''; document.getElementById('newStoreDomain').value = ''; render();
+}
+async function editPrice(prodId, storeId, currentLabel, currentVal) {
+  const val = prompt("Prix au kg / L (€) constaté :", currentVal || "");
+  if (val === null) return;
+  const label = prompt("Précision (ex: Promo 2+1 ou format exact) :", currentLabel || "Prix relevé");
+  if (label === null) return;
+  const r = await fetch('/api/edit_price', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ prodId, storeId, label, price: val }) });
+  state = await r.json(); render();
+}
+async function delProd(prodId) { const r = await fetch('/api/del_product', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ prodId }) }); state = await r.json(); render(); }
+
+function render() {
+  const activeStores = state.stores.filter(s => s.active);
+  document.getElementById('storeChips').innerHTML = state.stores.map(s => `<span class="store-chip ${s.active ? 'active' : ''}" onclick="toggleStore('${s.id}')">${s.active ? '✓' : '+'} ${s.name} (${s.country})</span>`).join('');
+  document.getElementById('tHead').innerHTML = '<tr><th>Produit sélectionné</th>' + activeStores.map(s => `<th><span class="tag ${s.country.toLowerCase()}">${s.country}</span><br>${s.name}</th>`).join('') + '<th></th></tr>';
+  document.getElementById('tBody').innerHTML = state.products.map(p => {
+    let minUnit = Infinity;
+    activeStores.forEach(s => { const e = p.results[s.id]; if (e && e.exact && e.exact.unit_price < minUnit) minUnit = e.exact.unit_price; });
+    const cells = activeStores.map(s => {
+      const e = p.results[s.id], ex = e ? e.exact : null;
+      const isBest = (ex && ex.unit_price === minUnit);
+      const searchLink = s.search_url ? `<a class="link-btn" href="${s.search_url}${encodeURIComponent(p.name)}" target="_blank" onclick="event.stopPropagation()">🔍 Vérifier</a>` : `<a class="link-btn" href="https://google.com{encodeURIComponent(s.name + ' ' + p.name + ' prix')}" target="_blank" onclick="event.stopPropagation()">🔍 Google</a>`;
+      let c = ex ? `<span class="prod-label">${ex.label}</span><span class="main-price">${ex.unit_price.toFixed(2)} €/${ex.unit}</span>` : `<span style="color:#94a3b8;">-</span>`;
+      return `<td class="${isBest ? 'best' : ''}" style="cursor:pointer;" onclick="editPrice(${p.id}, '${s.id}', '${ex ? ex.label.replace(/'/g, "\\'") : ''}', '${ex ? ex.unit_price : ''}')">${c}<br>${searchLink}</td>`;
+    }).join('');
+    return `<tr><td>${p.name}</td>${cells}<td><button style="background:#dc2626;padding:5px 8px;" onclick="delProd(${p.id})">✕</button></td></tr>`;
+  }).join('');
+}
+loadState();
+</script></body></html>"""
+
+@app.route("/")
+def index(): return render_template_string(HTML_PAGE)
+
+@app.route("/api/data")
+def get_data(): return jsonify(load_data())
+
+@app.route("/api/search_catalog", methods=["POST"])
+def api_search_catalog():
+    data = load_data()
+    return jsonify(search_catalog_and_web(request.json.get("query", "").strip(), data["stores"]))
+
+@app.route("/api/add_selected", methods=["POST"])
+def api_add_selected():
+    data = load_data()
+    for it in request.json.get("items", []):
+        results = {}
+        for s in data["stores"]:
+            if s["active"] and s.get("domain"):
+                found = extract_price_from_web(it["label"], s["domain"], it.get("factor", 1.0), it.get("unit", "kg/L"))
+                if found: results[s["id"]] = {"exact": found, "promo": None}
+        data["products"].append({"id": len(data["products"]) + 100 + len(it["label"]), "name": it["label"], "unit": it.get("unit", "kg/L"), "results": results})
+    save_data(data)
+    return jsonify(data)
+
+@app.route("/api/toggle_store", methods=["POST"])
+def toggle_store():
+    data = load_data()
+    for s in data["stores"]:
+        if s["id"] == request.json.get("id"): s["active"] = not s["active"]
+    save_data(data)
+    return jsonify(data)
+
+@app.route("/api/add_store", methods=["POST"])
+def add_store():
+    data = load_data()
+    name, country, domain = request.json.get("name"), request.json.get("country"), request.json.get("domain", "")
+    data["stores"].append({"id": re.sub(r'\W+', '_', name.lower()), "name": name, "country": country, "domain": domain, "search_url": "", "active": True})
+    save_data(data)
+    return jsonify(data)
+
+@app.route("/api/edit_price", methods=["POST"])
+def edit_price():
+    data = load_data()
+    pid, sid = request.json.get("prodId"), request.json.get("storeId")
+    label = request.json.get("label", "").strip() or "Prix relevé"
+    raw = str(request.json.get("price", "")).replace(",", ".").strip()
+    val = float(raw) if raw else None
+    for p in data["products"]:
+        if p["id"] == pid: p["results"][sid] = None if val is None else {"exact": {"label": label, "unit_price": val, "unit": p.get("unit", "kg/L")}, "promo": None}
+    save_data(data)
+    return jsonify(data)
+
+@app.route("/api/del_product", methods=["POST"])
+def del_product():
+    data = load_data()
+    data["products"] = [p for p in data["products"] if p["id"] != request.json.get("prodId")]
+    save_data(data)
+    return jsonify(data)
+
+if __name__ == "__main__":
+    app.run(host="0.0.0.0", port=5000)
 
