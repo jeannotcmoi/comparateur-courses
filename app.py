@@ -81,10 +81,9 @@ def extract_price_from_web(query, store, factor, unit, code=""):
                     return {"label": f"{source[:18]} ({val:.2f} €)", "unit_price": u_price, "unit": unit}
     except Exception:
         pass
-
-    # 2. Secours : Google Search classique (BE ou FR)
     try:
-        res2 = requests.post("https://serper.dev", headers=headers, json={"q": f"{brand_kw} {short_q} prix", "gl": country_code, "hl": "fr", "num": 6}, timeout=7).json()
+        q2 = f"{brand_kw} {short_q} prix"
+        res2 = requests.post("https://serper.dev", headers=headers, json={"q": q2, "gl": country_code, "hl": "fr", "num": 6}, timeout=7).json()
         for org in res2.get("organic", []):
             snippet = f"{org.get('title', '')} {org.get('snippet', '')}"
             pm = re.search(r'(\d+[.,]\d{2})\s?(?:€|eur|euros)', snippet, re.IGNORECASE)
@@ -93,13 +92,10 @@ def extract_price_from_web(query, store, factor, unit, code=""):
                 if 0.25 <= val <= 120.0:
                     u_price = round(val / factor, 2) if factor > 0 else val
                     return {"label": f"Web {brand_kw.title()} ({val:.2f} €)", "unit_price": u_price, "unit": unit}
-    except Exception:
-        pass
+    except Exception as e:
+        return {"label": f"Err2: {str(e)[:18]}", "unit_price": 0.0, "unit": unit}
 
-        except Exception as e:
-        return {"label": f"Err: {str(e)[:22]}", "unit_price": 0.0, "unit": unit}
-
-    return {"label": f"Rien trouvé ({short_q})", "unit_price": 0.0, "unit": unit}
+    return {"label": f"Rien ({short_q})", "unit_price": 0.0, "unit": unit}
 
 def search_catalog_and_web(query, stores):
     q = urllib.parse.quote(query)
