@@ -54,6 +54,7 @@ def clean_query_words(label):
     return " ".join(dedup[:6])
 
 def extract_price_from_web(query, store, factor, unit, code=""):
+    import http.client
     api_key = os.environ.get("SERPER_API_KEY", "").strip()
     if not api_key:
         return {"label": "⚠️ Clé SERPER manquante", "unit_price": 0.0, "unit": unit}
@@ -62,14 +63,17 @@ def extract_price_from_web(query, store, factor, unit, code=""):
     short_q = " ".join([w for w in raw_words if not re.match(r'^\d+(ml|g|l|kg|cl)$', w, re.I)][:3])
     brand_kw = (store.get("brand_kw") or store["name"].split()[0]).lower()
     country_code = "be" if store.get("country") == "BE" else "fr"
-    headers = {"X-API-KEY": api_key, "Content-Type": "application/json"}
 
     try:
-        q = f"{brand_kw} {short_q} prix"
-        resp = requests.post("https://serper.dev", headers=headers, json={"q": q, "gl": country_code, "hl": "fr", "num": 8}, timeout=8)
-        if resp.status_code != 200:
-            return {"label": f"HTTP {resp.status_code}: {resp.text[:18]}", "unit_price": 0.0, "unit": unit}
-        data = resp.json()
+        conn = http.client.HTTPSConnection("google.serper.dev", timeout=8)
+        payload = json.dumps({"q": f"{brand_kw} {short_q} prix", "gl": country_code, "hl": "fr", "num": 8})
+        headers = {"X-API-KEY": api_key, "Content-Type": "application/json"}
+        conn.request("POST", "/search", payload, headers)
+        res = conn.getresponse()
+        raw_text = res.read().decode("utf-8", errors="ignore")
+        if res.status != 200:
+            return {"label": f"HTTP {res.status}: {raw_text[:18]}", "unit_price": 0.0, "unit": unit}
+        data = json.loads(raw_text)
         for org in data.get("organic", []):
             snippet = f"{org.get('title', '')} {org.get('snippet', '')}"
             um = re.search(r'(\d+[.,]\d{2})\s?€\s?/\s?(kg|l|litre)', snippet, re.IGNORECASE)
