@@ -294,9 +294,10 @@ def api_add_selected():
     for it in request.json.get("items", []):
         results = {}
         for s in data["stores"]:
-            if s["active"] and s.get("domain"):
-                found = extract_price_from_web(it["label"], s["domain"], it.get("factor", 1.0), it.get("unit", "kg/L"))
-                if found: results[s["id"]] = {"exact": found, "promo": None}
+            if s["active"]:
+                found = extract_price_from_web(it["label"], s, it.get("factor", 1.0), it.get("unit", "kg/L"), it.get("code", ""))
+                if found:
+                    results[s["id"]] = {"exact": found, "promo": None}
         data["products"].append({"id": len(data["products"]) + 100 + len(it["label"]), "name": it["label"], "unit": it.get("unit", "kg/L"), "results": results})
     save_data(data)
     return jsonify(data)
