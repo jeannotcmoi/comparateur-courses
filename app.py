@@ -60,53 +60,45 @@ def extract_price_from_web(query, store, factor, unit, code=""):
 
     clean_q = clean_query_words(query)
     brand_kw = (store.get("brand_kw") or store["name"].split()[0]).lower()
-    domain = store.get("domain", "")
     country_code = "be" if store.get("country") == "BE" else "fr"
     headers = {"X-API-KEY": api_key, "Content-Type": "application/json"}
 
-    # Mots-clés acceptés pour reconnaître le magasin (ex: colruyt OU collect)
-    aliases = [brand_kw.split()[0]]
-    if "colruyt" in brand_kw: aliases.append("collect")
-    if "leclerc" in brand_kw: aliases.append("leclerc")
-
-    # 1. Google Shopping (BE ou FR)
+    # 1. Recherche ciblée sur l'enseigne via Google Search (BE ou FR)
     try:
-        res = requests.post("https://serper.dev", headers=headers, json={"q": f"{brand_kw} {clean_q}", "gl": country_code, "hl": "fr", "num": 10}, timeout=6).json()
+        q1 = f"{brand_kw} {clean_q} prix"
+        res = requests.post("https://serper.dev", headers=headers, json={"q": q1, "gl": country_code, "hl": "fr", "num": 6}, timeout=6).json()
         if "message" in res and "Unauthorized" in str(res["message"]):
             return {"label": "⚠️ Clé SERPER invalide", "unit_price": 0.0, "unit": unit}
-        for item in res.get("shopping", []):
-            source = (item.get("source") or "").lower()
-            title = item.get("title") or ""
-            price_str = str(item.get("price") or "")
-            if any(a in source or a in title.lower() for a in aliases):
-                m = re.search(r'(\d+[.,]\d{2})', price_str)
-                if m:
-                    val = float(m.group(1).replace(",", "."))
-                    if 0.15 <= val <= 150.0:
-                        u_price = round(val / factor, 2) if factor > 0 else val
-                        return {"label": f"{title[:28]} ({val:.2f} €)", "unit_price": u_price, "unit": unit}
-    except Exception:
-        pass
-
-    # 2. Google Search sur le site du magasin
-    try:
-        q_search = f"site:{domain} {clean_q}" if domain else f"{brand_kw} {clean_q} prix"
-        res2 = requests.post("https://serper.dev", headers=headers, json={"q": q_search, "gl": country_code, "hl": "fr", "num": 5}, timeout=6).json()
-        for org in res2.get("organic", []):
+        for org in res.get("organic", []):
             snippet = f"{org.get('title', '')} {org.get('snippet', '')}"
             um = re.search(r'(\d+[.,]\d{2})\s?€\s?/\s?(kg|l|litre)', snippet, re.IGNORECASE)
             if um:
                 val = float(um.group(1).replace(",", "."))
                 if 0.15 <= val <= 300.0:
-                    return {"label": f"Site ({val:.2f} €/{unit})", "unit_price": val, "unit": unit}
+                    return {"label": f"{brand_kw.title()} ({val:.2f} €/{unit})", "unit_price": val, "unit": unit}
             pm = re.search(r'(\d+[.,]\d{2})\s?€|€\s?(\d+[.,]\d{2})', snippet)
             if pm:
                 val = float((pm.group(1) or pm.group(2)).replace(",", "."))
-                if 0.20 <= val <= 120.0:
+                if 0.25 <= val <= 120.0:
                     u_price = round(val / factor, 2) if factor > 0 else val
-                    return {"label": f"Site ({val:.2f} €)", "unit_price": u_price, "unit": unit}
+                    return {"label": f"{brand_kw.title()} ({val:.2f} €)", "unit_price": u_price, "unit": unit}
     except Exception:
         pass
+
+    # 2. Secours : prix moyen constaté dans le pays (BE ou FR) via Google Shopping / Search
+    try:
+        pays = "Belgique" if country_code == "be" else "France"
+        res2 = requests.post("https://serper.dev", headers=headers, json={"q": f"{clean_q} supermarché {pays}", "gl": country_code, "hl": "fr", "num": 5}, timeout=6).json()
+        for item in res2.get("shopping", []):
+            m = re.search(r'(\d+[.,]\d{2})', str(item.get("price") or ""))
+            if m:
+                val = float(m.group(1).replace(",", "."))
+                if 0.25 <= val <= 120.0:
+                    u_price = round(val / factor, 2) if factor > 0 else val
+                    return {"label": f"Moy. {pays} ({val:.2f} €)", "unit_price": u_price, "unit": unit}
+    except Exception:
+        pass
+
     return None
 
 def search_catalog_and_web(query, stores):
