@@ -96,7 +96,10 @@ def extract_price_from_web(query, store, factor, unit, code=""):
     except Exception:
         pass
 
-    return None
+        except Exception as e:
+        return {"label": f"Err: {str(e)[:22]}", "unit_price": 0.0, "unit": unit}
+
+    return {"label": f"Rien trouvé ({short_q})", "unit_price": 0.0, "unit": unit}
 
 def search_catalog_and_web(query, stores):
     q = urllib.parse.quote(query)
