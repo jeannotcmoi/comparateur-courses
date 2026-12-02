@@ -124,7 +124,6 @@ def search_catalog_and_web(query, stores):
             pass
     return [{"brand": b, "items": grouped[b][:4]} for b in sorted(grouped.keys())]
 
-
 HTML_PAGE = """<!DOCTYPE html>
 <html lang="fr"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Comparateur Temps Réel BE/FR</title>
@@ -181,70 +180,43 @@ HTML_PAGE = """<!DOCTYPE html>
   </div>
 </div>
 <script>
-let state = { stores: [], products: [] };
-let lastSearchGroups = [];
-
+let state = { stores: [], products: [] }, lastSearchGroups = [];
 async function loadState() { const r = await fetch('/api/data'); state = await r.json(); render(); }
-
 async function searchCatalog() {
-  const inp = document.getElementById('prodInput'), btn = document.getElementById('searchBtn'), st = document.getElementById('status'), box = document.getElementById('candidatesBox');
-  const q = inp.value.trim();
+  const inp = document.getElementById('prodInput'), btn = document.getElementById('searchBtn'), st = document.getElementById('status'), box = document.getElementById('candidatesBox'), q = inp.value.trim();
   if (!q) return;
   btn.disabled = true; st.textContent = "⏳ Recherche des marques et modèles..."; box.innerHTML = "";
   const r = await fetch('/api/search_catalog', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ query: q }) });
-  lastSearchGroups = await r.json();
-  btn.disabled = false;
-
+  lastSearchGroups = await r.json(); btn.disabled = false;
   if (lastSearchGroups.length === 0) {
-    st.textContent = "Aucune référence exacte trouvée. Ajoutez-le directement pour lancer la recherche web :";
+    st.textContent = "Aucune référence exacte. Ajoutez-le directement :";
     box.innerHTML = `<div class="cand-row"><span>${q}</span><button class="btn-green" onclick='addDirect("${q.replace(/"/g, "&quot;")}")'>🔍 Chercher les prix web</button></div>`;
     return;
   }
-
   st.textContent = "✅ Cochez les modèles souhaités puis cliquez sur 'Chercher les prix dans mes magasins' :";
   let html = '';
   lastSearchGroups.forEach((grp, gIdx) => {
     html += `<div class="brand-group"><div class="brand-title">🏷️ Marque : ${grp.brand}</div>`;
-    grp.items.forEach((it, iIdx) => {
-      html += `<div class="cand-row">
-        <label style="display:flex;align-items:center;gap:10px;cursor:pointer;flex:1;">
-          <input type="checkbox" class="cand-chk" data-g="${gIdx}" data-i="${iIdx}" style="width:20px;height:20px;">
-          <span><strong>${it.label}</strong> <small style="color:#64748b;">(Comparaison au ${it.unit})</small></span>
-        </label>
-      </div>`;
-    });
+    grp.items.forEach((it, iIdx) => { html += `<div class="cand-row"><label style="display:flex;align-items:center;gap:10px;cursor:pointer;flex:1;"><input type="checkbox" class="cand-chk" data-g="${gIdx}" data-i="${iIdx}" style="width:20px;height:20px;"><span><strong>${it.label}</strong> <small style="color:#64748b;">(Comparaison au ${it.unit})</small></span></label></div>`; });
     html += `</div>`;
   });
   html += `<div style="margin-top:12px;text-align:right;"><button id="fetchBtn" class="btn-green" onclick="addSelected()">🔍 Chercher les prix dans mes magasins</button></div>`;
   box.innerHTML = html;
 }
-
 async function addSelected() {
   const chks = document.querySelectorAll('.cand-chk:checked');
   if (chks.length === 0) return alert("Cochez au moins un modèle.");
-  const btn = document.getElementById('fetchBtn'), st = document.getElementById('status');
-  btn.disabled = true; st.textContent = "⏳ Interrogation du web en cours pour récupérer les prix...";
-  const selected = [];
-  chks.forEach(c => { selected.push(lastSearchGroups[c.dataset.g].items[c.dataset.i]); });
+  const btn = document.getElementById('fetchBtn'), st = document.getElementById('status'), selected = [];
+  btn.disabled = true; st.textContent = "⏳ Interrogation du web en cours...";
+  chks.forEach(c => selected.push(lastSearchGroups[c.dataset.g].items[c.dataset.i]));
   const r = await fetch('/api/add_selected', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ items: selected }) });
-  state = await r.json();
-  document.getElementById('prodInput').value = '';
-  document.getElementById('candidatesBox').innerHTML = '';
-  st.textContent = "✅ Prix récupérés !";
-  render();
+  state = await r.json(); document.getElementById('prodInput').value = ''; document.getElementById('candidatesBox').innerHTML = ''; st.textContent = "✅ Prix récupérés !"; render();
 }
-
 async function addDirect(label) {
-  const st = document.getElementById('status');
-  st.textContent = "⏳ Interrogation du web en cours...";
+  const st = document.getElementById('status'); st.textContent = "⏳ Interrogation du web en cours...";
   const r = await fetch('/api/add_selected', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ items: [{ label, factor: 1, unit: "kg/L" }] }) });
-  state = await r.json();
-  document.getElementById('prodInput').value = '';
-  document.getElementById('candidatesBox').innerHTML = '';
-  st.textContent = "✅ Terminé !";
-  render();
+  state = await r.json(); document.getElementById('prodInput').value = ''; document.getElementById('candidatesBox').innerHTML = ''; st.textContent = "✅ Terminé !"; render();
 }
-
 async function toggleStore(id) { const r = await fetch('/api/toggle_store', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ id }) }); state = await r.json(); render(); }
 async function addStore() {
   const name = document.getElementById('newStoreName').value.trim(), country = document.getElementById('newStoreCountry').value, domain = document.getElementById('newStoreDomain').value.trim();
@@ -253,27 +225,23 @@ async function addStore() {
   state = await r.json(); document.getElementById('newStoreName').value = ''; document.getElementById('newStoreDomain').value = ''; render();
 }
 async function editPrice(prodId, storeId, currentLabel, currentVal) {
-  const val = prompt("Prix au kg / L (€) constaté :", currentVal || "");
-  if (val === null) return;
-  const label = prompt("Précision (ex: Promo 2+1 ou format exact) :", currentLabel || "Prix relevé");
-  if (label === null) return;
+  const val = prompt("Prix au kg / L (€) constaté :", currentVal || ""); if (val === null) return;
+  const label = prompt("Précision (ex: Promo 2+1 ou format exact) :", currentLabel || "Prix relevé"); if (label === null) return;
   const r = await fetch('/api/edit_price', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ prodId, storeId, label, price: val }) });
   state = await r.json(); render();
 }
 async function delProd(prodId) { const r = await fetch('/api/del_product', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ prodId }) }); state = await r.json(); render(); }
-
 function render() {
   const activeStores = state.stores.filter(s => s.active);
   document.getElementById('storeChips').innerHTML = state.stores.map(s => `<span class="store-chip ${s.active ? 'active' : ''}" onclick="toggleStore('${s.id}')">${s.active ? '✓' : '+'} ${s.name} (${s.country})</span>`).join('');
   document.getElementById('tHead').innerHTML = '<tr><th>Produit sélectionné</th>' + activeStores.map(s => `<th><span class="tag ${s.country.toLowerCase()}">${s.country}</span><br>${s.name}</th>`).join('') + '<th></th></tr>';
   document.getElementById('tBody').innerHTML = state.products.map(p => {
     let minUnit = Infinity;
-    activeStores.forEach(s => { const e = p.results[s.id]; if (e && e.exact && e.exact.unit_price < minUnit) minUnit = e.exact.unit_price; });
+    activeStores.forEach(s => { const e = p.results[s.id]; if (e && e.exact && e.exact.unit_price > 0 && e.exact.unit_price < minUnit) minUnit = e.exact.unit_price; });
     const cells = activeStores.map(s => {
-      const e = p.results[s.id], ex = e ? e.exact : null;
-      const isBest = (ex && ex.unit_price === minUnit);
+      const e = p.results[s.id], ex = e ? e.exact : null, isBest = (ex && ex.unit_price > 0 && ex.unit_price === minUnit);
       const searchLink = s.search_url ? `<a class="link-btn" href="${s.search_url}${encodeURIComponent(p.name)}" target="_blank" onclick="event.stopPropagation()">🔍 Vérifier</a>` : `<a class="link-btn" href="https://google.com{encodeURIComponent(s.name + ' ' + p.name + ' prix')}" target="_blank" onclick="event.stopPropagation()">🔍 Google</a>`;
-      let c = ex ? `<span class="prod-label">${ex.label}</span><span class="main-price">${ex.unit_price.toFixed(2)} €/${ex.unit}</span>` : `<span style="color:#94a3b8;">-</span>`;
+      let c = ex ? `<span class="prod-label">${ex.label}</span>${ex.unit_price > 0 ? `<span class="main-price">${ex.unit_price.toFixed(2)} €/${ex.unit}</span>` : ''}` : `<span style="color:#94a3b8;">-</span>`;
       return `<td class="${isBest ? 'best' : ''}" style="cursor:pointer;" onclick="editPrice(${p.id}, '${s.id}', '${ex ? ex.label.replace(/'/g, "\\'") : ''}', '${ex ? ex.unit_price : ''}')">${c}<br>${searchLink}</td>`;
     }).join('');
     return `<tr><td>${p.name}</td>${cells}<td><button style="background:#dc2626;padding:5px 8px;" onclick="delProd(${p.id})">✕</button></td></tr>`;
@@ -281,12 +249,13 @@ function render() {
 }
 loadState();
 </script></body></html>"""
-
 @app.route("/")
-def index(): return render_template_string(HTML_PAGE)
+def index():
+    return render_template_string(HTML_PAGE)
 
 @app.route("/api/data")
-def get_data(): return jsonify(load_data())
+def get_data():
+    return jsonify(load_data())
 
 @app.route("/api/search_catalog", methods=["POST"])
 def api_search_catalog():
@@ -311,7 +280,8 @@ def api_add_selected():
 def toggle_store():
     data = load_data()
     for s in data["stores"]:
-        if s["id"] == request.json.get("id"): s["active"] = not s["active"]
+        if s["id"] == request.json.get("id"):
+            s["active"] = not s["active"]
     save_data(data)
     return jsonify(data)
 
@@ -319,7 +289,7 @@ def toggle_store():
 def add_store():
     data = load_data()
     name, country, domain = request.json.get("name"), request.json.get("country"), request.json.get("domain", "")
-    data["stores"].append({"id": re.sub(r'\W+', '_', name.lower()), "name": name, "country": country, "domain": domain, "search_url": "", "active": True})
+    data["stores"].append({"id": re.sub(r'\W+', '_', name.lower()), "name": name, "country": country, "brand_kw": name.split()[0], "domain": domain, "search_url": "", "active": True})
     save_data(data)
     return jsonify(data)
 
@@ -331,7 +301,8 @@ def edit_price():
     raw = str(request.json.get("price", "")).replace(",", ".").strip()
     val = float(raw) if raw else None
     for p in data["products"]:
-        if p["id"] == pid: p["results"][sid] = None if val is None else {"exact": {"label": label, "unit_price": val, "unit": p.get("unit", "kg/L")}, "promo": None}
+        if p["id"] == pid:
+            p["results"][sid] = None if val is None else {"exact": {"label": label, "unit_price": val, "unit": p.get("unit", "kg/L")}, "promo": None}
     save_data(data)
     return jsonify(data)
 
@@ -344,4 +315,3 @@ def del_product():
 
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=5000)
-
