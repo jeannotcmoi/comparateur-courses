@@ -83,8 +83,7 @@ def extract_price_from_web(query, store, factor, unit):
     api_key = os.environ.get("SERPER_API_KEY", "").strip()
     if not api_key:
         return {"label": "⚠️ Clé SERPER manquante", "unit_price": 0.0, "unit": unit}
-
-    raw_words = re.sub(r'[()]', ' ', query).split()
+    raw_words = re.sub(r'[()-]', ' ', query).split()
     store_brands = {"boni", "everyday", "delhaize", "carrefour", "auchan", "leclerc", "repere", "repère"}
     clean_words = [w for w in raw_words if not re.match(r'^\d+(?:[.,]\d+)?(ml|g|l|kg|cl|litre|litres)?$', w, re.I)]
     generic_words = [w for w in clean_words if w.lower() not in store_brands] or clean_words
@@ -148,6 +147,7 @@ def extract_price_from_web(query, store, factor, unit):
                 used_unit = web_unit if web_unit != "pièce" else unit
                 if used_factor <= 0.5 and val > 12.0: continue
                 if 0.25 <= val <= 45.0:
+                    if "×" in cond_label and val < 2.50: continue
                     u_price = round(val / used_factor, 2) if used_factor > 0 else val
                     prefix = "" if strict_store else f"Est. {'BE' if is_be else 'FR'} • "
                     return {"label": f"{prefix}{cond_label} ({val:.2f} €)", "unit_price": u_price, "unit": used_unit}
