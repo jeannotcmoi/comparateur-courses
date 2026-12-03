@@ -310,7 +310,7 @@ function render(){
     let minU=Infinity,bestS=null;
     act.forEach(s=>{const e=p.results[s.id];if(e&&e.exact&&e.exact.unit_price>0&&e.exact.unit_price<minU){minU=e.exact.unit_price;bestS=s.id;}});
     if(bestS)byStore[bestS].push({p,info:p.results[bestS].exact});
-    const term=p.name.replace(/\([^)]*\)/g,'').split(/\s+/).slice(0,3).join(' ');
+    const term=p.name.split('(')[0].trim().split(/\s+/).slice(0,3).join(' ');
     const cells=act.map(s=>{
       const e=p.results[s.id],ex=e?e.exact:null,isB=(ex&&ex.unit_price>0&&ex.unit_price===minU);
       const link='<a class="link-btn" href="https://google.com(s.name+' '+term)+'" target="_blank" rel="noopener">🔍 Vérifier</a>';
