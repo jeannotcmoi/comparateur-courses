@@ -181,7 +181,7 @@ def search_catalog_and_web(query):
                 brand = brand_raw.title() if brand_raw else "Autre marque"
                 clean_name = name if name.lower().startswith(brand.lower()) else f"{brand} {name}"
                 label = f"{clean_name} ({qty})" if qty else clean_name
-                factor, unit = parse_quantity_to_kg_or_l(qty, clean_name)
+                factor, unit, _ = parse_quantity_to_kg_or_l(qty, clean_name)
                 grouped.setdefault(brand, []).append({"code": code, "brand": brand, "label": label, "factor": factor, "unit": unit})
         except Exception:
             pass
@@ -363,7 +363,7 @@ def api_add_selected():
     save_fav = request.json.get("save_fav", False)
     for it in request.json.get("items", []):
         if it.get("direct"):
-            factor, unit = parse_quantity_to_kg_or_l("", it["label"])
+            factor, unit, _ = parse_quantity_to_kg_or_l("", it["label"])
         else:
             factor, unit = it.get("factor", 1.0), it.get("unit", "kg/L")
         if save_fav and not any(f["label"].lower() == it["label"].lower() for f in data["favorites"]):
