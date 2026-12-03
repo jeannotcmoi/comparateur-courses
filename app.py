@@ -59,15 +59,20 @@ def extract_price_from_web(query, store, factor, unit, code=""):
 
     brand_kw = (store.get("brand_kw") or store["name"].split()[0]).lower()
     domain = (store.get("domain") or "").lower()
-    country_code = "be" if store.get("country") == "BE" else "fr"
+    is_be = (store.get("country") == "BE")
+    country_code = "be" if is_be else "fr"
 
     aliases = [brand_kw.split()[0]]
     if "colruyt" in brand_kw: aliases.append("collect")
     if "leclerc" in brand_kw: aliases.append("leclerc")
 
+    # Pages génériques de catégories à rejeter systématiquement
+    bad_titles = ("tous les produits", "produits |", "conserves", "page 2", "promos et prix", "au meilleur prix")
+
     try:
         conn = http.client.HTTPSConnection("google.serper.dev", timeout=8)
-        payload = json.dumps({"q": f"{brand_kw} {short_q} prix", "gl": country_code, "hl": "fr", "num": 8})
+        q_target = f"site:{domain} {short_q}" if domain else f"{brand_kw} {short_q} prix"
+        payload = json.dumps({"q": q_target, "gl": country_code, "hl": "fr", "num": 8})
         headers = {"X-API-KEY": api_key, "Content-Type": "application/json"}
         conn.request("POST", "/search", payload, headers)
         res = conn.getresponse()
@@ -78,19 +83,28 @@ def extract_price_from_web(query, store, factor, unit, code=""):
 
         for org in data.get("organic", []):
             title = org.get("title", "")
+            title_low = title.lower()
             link = (org.get("link") or "").lower()
             snippet = f"{title} {org.get('snippet', '')}"
             snip_low = snippet.lower()
 
-            if not (any(a in title.lower() or a in link for a in aliases) or (domain and domain in link)):
+            # 1. Verrouillage strict du pays (éviter .be sur un magasin FR et inversement)
+            if is_be and ".fr/" in link:
+                continue
+            if (not is_be) and ".be/" in link:
+                continue
+
+            # 2. Vérifier l'enseigne et rejeter les pages génériques
+            if not (any(a in title_low or a in link for a in aliases) or (domain and domain in link)):
+                continue
+            if any(bt in title_low for bt in bad_titles):
                 continue
             if must_have and not any(mw in snip_low for mw in must_have):
                 continue
-            # Ignorer les packs/lots multiples (pack, 6x, 12x, 24x, lot de)
             if re.search(r'\b(pack|lot\s+de|\d+\s?x\s?\d*)\b', snip_low):
                 continue
 
-            # 1. Priorité au prix au kg / L directement affiché (ex: 79,87 €/L ou 13,20 €/kg)
+            # 3. Priorité absolue au prix au kg / L affiché directement
             um = re.search(r'(\d+[.,]\d{2})\s?€\s?/\s?(kg|l|litre)', snippet, re.IGNORECASE)
             if um:
                 val = float(um.group(1).replace(",", "."))
@@ -98,17 +112,18 @@ def extract_price_from_web(query, store, factor, unit, code=""):
                 if 0.15 <= val <= 150.0:
                     return {"label": f"{title[:26]}...", "unit_price": val, "unit": u_detected}
 
-            # 2. Prix paquet : uniquement si on connaît le poids/volume pour éviter de mélanger tube et litre
+            # 4. Sinon prix paquet UNIQUEMENT si on a un poids/volume réel (pas de pièce anonyme)
             pm = re.search(r'(\d+[.,]\d{2})\s?(?:€|eur|euros)', snippet, re.IGNORECASE)
             if pm:
                 val = float(pm.group(1).replace(",", "."))
                 local_factor, local_unit = parse_quantity_to_kg_or_l("", snippet)
                 used_factor = local_factor if local_unit != "pièce" else factor
                 used_unit = local_unit if local_unit != "pièce" else unit
-                # Bloquer les prix trop élevés (> 9 €) pour un petit format (< 0.5 kg/L) qui sont des packs
+                if used_unit == "pièce":
+                    continue
                 if used_factor <= 0.5 and val > 9.0:
                     continue
-                if 0.25 <= val <= 40.0 and used_unit != "pièce":
+                if 0.25 <= val <= 40.0:
                     u_price = round(val / used_factor, 2)
                     return {"label": f"{title[:24]} ({val:.2f} €)", "unit_price": u_price, "unit": used_unit}
     except Exception as e:
