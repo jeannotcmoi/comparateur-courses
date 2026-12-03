@@ -51,17 +51,33 @@ def save_data(data):
 
 def parse_quantity_to_kg_or_l(qty_str, full_name=""):
     combined = f"{qty_str} {full_name}"
+    # 1. Détecter d'abord les conditionnements multiples (ex: "6 x 1,5 L", "6x1.5L", "4 x 250g", "2x75ml")
+    m_pack = re.search(r'(\d+)\s?[x×*]\s?(\d+(?:[.,]\d+)?)\s*(kg|g|gr|l|ml|cl|litre|litres)\b', combined, re.IGNORECASE)
+    if m_pack:
+        count = int(m_pack.group(1))
+        val = float(m_pack.group(2).replace(",", "."))
+        u = m_pack.group(3).lower()
+        total = count * val
+        pack_txt = f"Vendu par {count} × {val:g} {m_pack.group(3)}"
+        if u in ["g", "gr"] and total > 0: return total / 1000.0, "kg", pack_txt
+        if u == "kg" and total > 0: return total, "kg", pack_txt
+        if u == "ml" and total > 0: return total / 1000.0, "L", pack_txt
+        if u == "cl" and total > 0: return total / 100.0, "L", pack_txt
+        if u in ["l", "litre", "litres"] and total > 0: return total, "L", pack_txt
+
+    # 2. Détecter un conditionnement simple (ex: "1,5 L", "250 g", "75 ml")
     m = re.search(r'(\d+(?:[.,]\d+)?)\s*(kg|g|gr|l|ml|cl|litre|litres)\b', combined, re.IGNORECASE)
     if not m:
-        return 1.0, "pièce"
+        return 1.0, "pièce", "Vendu à l'unité"
     val = float(m.group(1).replace(",", "."))
     u = m.group(2).lower()
-    if u in ["g", "gr"] and val > 0: return val / 1000.0, "kg"
-    if u == "kg" and val > 0: return val, "kg"
-    if u == "ml" and val > 0: return val / 1000.0, "L"
-    if u == "cl" and val > 0: return val / 100.0, "L"
-    if u in ["l", "litre", "litres"] and val > 0: return val, "L"
-    return 1.0, "pièce"
+    single_txt = f"Vendu en {val:g} {m.group(2)}"
+    if u in ["g", "gr"] and val > 0: return val / 1000.0, "kg", single_txt
+    if u == "kg" and val > 0: return val, "kg", single_txt
+    if u == "ml" and val > 0: return val / 1000.0, "L", single_txt
+    if u == "cl" and val > 0: return val / 100.0, "L", single_txt
+    if u in ["l", "litre", "litres"] and val > 0: return val, "L", single_txt
+    return 1.0, "pièce", "Vendu à l'unité"
 
 def extract_price_from_web(query, store, factor, unit):
     api_key = os.environ.get("SERPER_API_KEY", "").strip()
@@ -109,32 +125,40 @@ def extract_price_from_web(query, store, factor, unit):
                 continue
             if any(bt in title_low for bt in bad_titles): continue
             if must_have and not any(mw in snip_low for mw in must_have): continue
-            if re.search(r'\b(pack|lot\s+de|\d+\s?x\s?\d*)\b', snip_low): continue
 
+            # 1. Détecter le vrai conditionnement écrit dans l'annonce web (ex: "6 x 1,5 L" ou "250 g")
+            web_factor, web_unit, cond_label = parse_quantity_to_kg_or_l("", snippet)
+            if web_unit == "pièce":
+                web_factor, web_unit, cond_label = parse_quantity_to_kg_or_l("", query)
+
+            # 2. Priorité au prix au kg/L affiché directement
             um = re.search(r'(\d+[.,]\d{2})\s?€\s?/\s?(kg|l|litre)', snippet, re.IGNORECASE)
             if um:
                 val = float(um.group(1).replace(",", "."))
                 u_detected = "L" if um.group(2).lower().startswith("l") else "kg"
                 if 0.15 <= val <= 150.0:
                     prefix = "" if strict_store else f"Est. {'BE' if is_be else 'FR'} • "
-                    return {"label": f"{prefix}{title[:22]}", "unit_price": val, "unit": u_detected}
+                    return {"label": f"{prefix}{cond_label}", "unit_price": val, "unit": u_detected}
 
+            # 3. Sinon calcul exact selon le conditionnement trouvé (ex: pack 6x1.5L = 9L)
             pm = re.search(r'(\d+[.,]\d{2})\s?(?:€|eur|euros)', snippet, re.IGNORECASE)
             if pm:
                 val = float(pm.group(1).replace(",", "."))
-                used_factor = factor if unit != "pièce" else 1.0
-                if used_factor <= 0.5 and val > 10.0: continue
+                used_factor = web_factor if web_unit != "pièce" else factor
+                used_unit = web_unit if web_unit != "pièce" else unit
+                if used_factor <= 0.5 and val > 12.0: continue
                 if 0.25 <= val <= 45.0:
-                    u_price = round(val / used_factor, 2)
+                    u_price = round(val / used_factor, 2) if used_factor > 0 else val
                     prefix = "" if strict_store else f"Est. {'BE' if is_be else 'FR'} • "
-                    return {"label": f"{prefix}{title[:20]} ({val:.2f} €)", "unit_price": u_price, "unit": unit}
+                    return {"label": f"{prefix}{cond_label} ({val:.2f} €)", "unit_price": u_price, "unit": used_unit}
         return None
+
     try:
         found = query_serper(f"{brand_kw} {short_q} prix", strict_store=True)
         if found:
             return found
-        ref_site = "site:delhaize.be OR site:carrefour.be" if is_be else "site:carrefour.fr OR site:e.leclerc"
-        found_ref = query_serper(f"{short_q} ({ref_site}) €", strict_store=False)
+        ref_dom = "delhaize.be" if is_be else "carrefour.fr"
+        found_ref = query_serper(f"{short_q} {ref_dom} prix", strict_store=False)
         if found_ref:
             return found_ref
         return query_serper(f"{short_q} prix {'belgique' if is_be else 'france'}", strict_store=False)
