@@ -88,7 +88,7 @@ def extract_price_from_web(query, store, factor, unit):
 
     try:
         conn = http.client.HTTPSConnection("google.serper.dev", timeout=8)
-        q_target = f"site:{domain} {short_q}" if domain else f"{brand_kw} {short_q} prix"
+        q_target = f"{brand_kw} {short_q} prix"
         payload = json.dumps({"q": q_target, "gl": country_code, "hl": "fr", "num": 8})
         headers = {"X-API-KEY": api_key, "Content-Type": "application/json"}
         conn.request("POST", "/search", payload, headers)
@@ -344,6 +344,7 @@ def api_add_selected():
                 found = extract_price_from_web(it["label"], s, factor, unit)
                 if found:
                     results[s["id"]] = {"exact": found, "promo": None}
+                    data["products"] = [p for p in data["products"] if p["name"].lower() != it["label"].lower()]
         data["products"].append({"id": len(data["products"]) + 100 + len(it["label"]), "name": it["label"], "factor": factor, "unit": unit, "results": results})
     save_data(data)
     return jsonify(data)
