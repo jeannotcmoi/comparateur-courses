@@ -500,10 +500,10 @@ async function editPrice(prodId, storeId, currentLabel, currentVal) {
 async function delProd(prodId) { const r = await fetch('/api/del_product', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ prodId }) }); state = await r.json(); render(); }
 function toggleCheck(id) { checkedItems[id] = !checkedItems[id]; render(); }
 function render() {
-  document.getElementById('favBox').innerHTML = (state.favorites || []).map((f, i) => {
+    document.getElementById('favBox').innerHTML = (state.favorites || []).map((f, i) => {
     const sel = selectedFavs.has(i);
-    return `<span class="fav-pill" style="${sel ? 'background:#1e3a8a;color:white;' : ''}" onclick="toggleFavSelect(${i})">${sel ? '✓' : '+'} ${f.label} <span class="fav-del" style="${sel ? 'color:#fca5a5;' : ''}" onclick="delFav(event, ${i})">×</span></span>`;
-  }).join('') + (selectedFavs.size > 0 ? `<button class="btn-green" style="margin-left:8px;" onclick="launchSelectedFavs()">🚀 Comparer les ${selectedFavs.size} articles choisis</button>` : '');
+    return '<span class="fav-pill" style="' + (sel ? 'background:#1e3a8a;color:white;' : '') + '" onclick="toggleFavSelect(' + i + ')">' + (sel ? '✓' : '+') + ' ' + f.label + ' <span class="fav-del" style="' + (sel ? 'color:#fca5a5;' : '') + '" onclick="delFav(event, ' + i + ')">×</span></span>';
+  }).join('') + (selectedFavs.size > 0 ? '<button class="btn-green" style="margin-left:8px;" onclick="launchSelectedFavs()">🚀 Comparer (' + selectedFavs.size + ')</button>' : '');
   const activeStores = state.stores.filter(s => s.active);
   document.getElementById('storeChips').innerHTML = state.stores.map(s => `<span class="store-chip ${s.active ? 'active' : ''}" onclick="toggleStore('${s.id}')">${s.active ? '✓' : '+'} ${s.name} (${s.country})</span>`).join('');
   document.getElementById('tHead').innerHTML = '<tr><th>Produit sélectionné</th>' + activeStores.map(s => `<th><span class="tag ${s.country.toLowerCase()}">${s.country}</span><br>${s.name}</th>`).join('') + '<th></th></tr>';
