@@ -157,12 +157,11 @@ def extract_price_from_web(query, store, factor, unit, fmt="all"):
         return None
 
     try:
-        found = query_serper(f"{brand_kw} {short_q} {fmt_kw} prix", strict_store=True)
-        if found: return found
-        ref_dom = "delhaize.be" if is_be else "carrefour.fr"
-        found_ref = query_serper(f"{short_q} {fmt_kw} {ref_dom} prix", strict_store=False)
-        if found_ref: return found_ref
-        return query_serper(f"{short_q} {fmt_kw} prix {'belgique' if is_be else 'france'}", strict_store=False)
+        q_target = f"site:{domain} {short_q} {fmt_kw}" if domain else f"{brand_kw} {short_q} {fmt_kw} prix"
+        found = query_serper(q_target, strict_store=True)
+        if found:
+            return found
+        return query_serper(f"{brand_kw} {short_q} {fmt_kw} prix", strict_store=True)
     except Exception as e:
         return {"label": f"Err: {str(e)[:18]}", "unit_price": 0.0, "unit": unit, "is_alt": False}
 
