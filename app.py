@@ -468,7 +468,7 @@ function render() {
   }).join('') || '<div class="card">Ajoutez des articles en vue PC pour générer votre liste de courses par magasin.</div>';
 }
 loadState();
-</script></body></html>"""
+
 async function addSelected() {
   const chks = document.querySelectorAll('.cand-chk:checked');
   if (chks.length === 0) return alert("Cochez au moins un modèle.");
