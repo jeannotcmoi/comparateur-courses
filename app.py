@@ -41,6 +41,9 @@ def load_data():
         with open(DATA_FILE, "r", encoding="utf-8") as f:
             d = json.load(f)
             if "favorites" not in d: d["favorites"] = DEFAULT_FAVORITES
+            url_map = {s["id"]: s.get("search_url", "") for s in DEFAULT_STORES}
+            for s in d.get("stores", []):
+                if s["id"] in url_map: s["search_url"] = url_map[s["id"]]
             return d
     return {"stores": DEFAULT_STORES, "products": [], "favorites": DEFAULT_FAVORITES}
 
