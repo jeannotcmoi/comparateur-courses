@@ -84,20 +84,18 @@ def extract_price_from_web(query, store, factor, unit):
     if "colruyt" in brand_kw: aliases.append("collect")
     if "leclerc" in brand_kw: aliases.append("leclerc")
 
-    bad_titles = ("tous les produits", "produits |", "conserves", "page 2", "promos et prix", "au meilleur prix")
+    bad_titles = ("tous les produits", "produits |", "conserves", "page 2", "promos et prix")
 
-    try:
+    def query_serper(q_str, strict_store=True):
         conn = http.client.HTTPSConnection("google.serper.dev", timeout=8)
-        q_target = f"{brand_kw} {short_q} prix"
-        payload = json.dumps({"q": q_target, "gl": country_code, "hl": "fr", "num": 8})
+        payload = json.dumps({"q": q_str, "gl": country_code, "hl": "fr", "num": 8})
         headers = {"X-API-KEY": api_key, "Content-Type": "application/json"}
         conn.request("POST", "/search", payload, headers)
         res = conn.getresponse()
         raw_text = res.read().decode("utf-8", errors="ignore")
         if res.status != 200:
-            return {"label": f"HTTP {res.status}", "unit_price": 0.0, "unit": unit}
+            return None
         data = json.loads(raw_text)
-
         for org in data.get("organic", []):
             title = org.get("title", "")
             title_low = title.lower()
@@ -107,7 +105,8 @@ def extract_price_from_web(query, store, factor, unit):
 
             if is_be and ".fr/" in link: continue
             if (not is_be) and ".be/" in link: continue
-            if not (any(a in title_low or a in link for a in aliases) or (domain and domain in link)): continue
+            if strict_store and not (any(a in title_low or a in link for a in aliases) or (domain and domain in link)):
+                continue
             if any(bt in title_low for bt in bad_titles): continue
             if must_have and not any(mw in snip_low for mw in must_have): continue
             if re.search(r'\b(pack|lot\s+de|\d+\s?x\s?\d*)\b', snip_low): continue
@@ -117,21 +116,28 @@ def extract_price_from_web(query, store, factor, unit):
                 val = float(um.group(1).replace(",", "."))
                 u_detected = "L" if um.group(2).lower().startswith("l") else "kg"
                 if 0.15 <= val <= 150.0:
-                    return {"label": f"{title[:26]}...", "unit_price": val, "unit": u_detected}
+                    prefix = "" if strict_store else f"Est. {'BE' if is_be else 'FR'} • "
+                    return {"label": f"{prefix}{title[:22]}", "unit_price": val, "unit": u_detected}
 
             pm = re.search(r'(\d+[.,]\d{2})\s?(?:€|eur|euros)', snippet, re.IGNORECASE)
             if pm:
                 val = float(pm.group(1).replace(",", "."))
                 used_factor = factor if unit != "pièce" else 1.0
-                if used_factor <= 0.5 and val > 9.0: continue
-                if 0.25 <= val <= 40.0 and unit != "pièce":
+                if used_factor <= 0.5 and val > 10.0: continue
+                if 0.25 <= val <= 45.0:
                     u_price = round(val / used_factor, 2)
-                    return {"label": f"{title[:24]} ({val:.2f} €)", "unit_price": u_price, "unit": unit}
+                    prefix = "" if strict_store else f"Est. {'BE' if is_be else 'FR'} • "
+                    return {"label": f"{prefix}{title[:20]} ({val:.2f} €)", "unit_price": u_price, "unit": unit}
+        return None
 
+    try:
+        found = query_serper(f"{brand_kw} {short_q} drive prix", strict_store=True)
+        if found:
+            return found
+        pays = "Belgique" if is_be else "France"
+        return query_serper(f"{short_q} supermarché {pays} prix", strict_store=False)
     except Exception as e:
         return {"label": f"Err: {str(e)[:18]}", "unit_price": 0.0, "unit": unit}
-
-    return None
 
 def search_catalog_and_web(query):
     q = urllib.parse.quote(query)
