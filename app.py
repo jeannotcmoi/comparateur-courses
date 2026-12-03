@@ -86,23 +86,31 @@ def extract_price_from_web(query, store, factor, unit, code=""):
                 continue
             if must_have and not any(mw in snip_low for mw in must_have):
                 continue
-            if re.search(r'\b(lot\s+de\s+\d|\d+\s?x\s?\d+)\b', snip_low):
+            # Ignorer les packs/lots multiples (pack, 6x, 12x, 24x, lot de)
+            if re.search(r'\b(pack|lot\s+de|\d+\s?x\s?\d*)\b', snip_low):
                 continue
 
+            # 1. Priorité au prix au kg / L directement affiché (ex: 79,87 €/L ou 13,20 €/kg)
             um = re.search(r'(\d+[.,]\d{2})\s?€\s?/\s?(kg|l|litre)', snippet, re.IGNORECASE)
             if um:
                 val = float(um.group(1).replace(",", "."))
+                u_detected = "L" if um.group(2).lower().startswith("l") else "kg"
                 if 0.15 <= val <= 150.0:
-                    return {"label": f"{title[:26]}...", "unit_price": val, "unit": unit}
+                    return {"label": f"{title[:26]}...", "unit_price": val, "unit": u_detected}
 
+            # 2. Prix paquet : uniquement si on connaît le poids/volume pour éviter de mélanger tube et litre
             pm = re.search(r'(\d+[.,]\d{2})\s?(?:€|eur|euros)', snippet, re.IGNORECASE)
             if pm:
                 val = float(pm.group(1).replace(",", "."))
-                if 0.25 <= val <= 60.0:
-                    local_factor, local_unit = parse_quantity_to_kg_or_l("", snippet)
-                    used_factor = local_factor if (local_unit == unit and local_factor > 0) else factor
-                    u_price = round(val / used_factor, 2) if used_factor > 0 else val
-                    return {"label": f"{title[:24]} ({val:.2f} €)", "unit_price": u_price, "unit": unit}
+                local_factor, local_unit = parse_quantity_to_kg_or_l("", snippet)
+                used_factor = local_factor if local_unit != "pièce" else factor
+                used_unit = local_unit if local_unit != "pièce" else unit
+                # Bloquer les prix trop élevés (> 9 €) pour un petit format (< 0.5 kg/L) qui sont des packs
+                if used_factor <= 0.5 and val > 9.0:
+                    continue
+                if 0.25 <= val <= 40.0 and used_unit != "pièce":
+                    u_price = round(val / used_factor, 2)
+                    return {"label": f"{title[:24]} ({val:.2f} €)", "unit_price": u_price, "unit": used_unit}
     except Exception as e:
         return {"label": f"Err: {str(e)[:18]}", "unit_price": 0.0, "unit": unit}
 
@@ -250,7 +258,7 @@ function render() {
       const e = p.results[s.id], ex = e ? e.exact : null, isBest = (ex && ex.unit_price > 0 && ex.unit_price === minUnit);
       const searchLink = s.search_url ? `<a class="link-btn" href="${s.search_url}${encodeURIComponent(p.name)}" target="_blank" onclick="event.stopPropagation()">🔍 Vérifier</a>` : `<a class="link-btn" href="https://google.com{encodeURIComponent(s.name + ' ' + p.name + ' prix')}" target="_blank" onclick="event.stopPropagation()">🔍 Google</a>`;
       let c = ex ? `<span class="prod-label">${ex.label}</span>${ex.unit_price > 0 ? `<span class="main-price">${ex.unit_price.toFixed(2)} €/${ex.unit}</span>` : ''}` : `<span style="color:#94a3b8;">-</span>`;
-      return `<td class="${isBest ? 'best' : ''}" style="cursor:pointer;" onclick="editPrice(${p.id}, '${s.id}', '${ex ? ex.label.replace(/'/g, "\\'") : ''}', '${ex ? ex.unit_price : ''}')">${c}<br>${searchLink}</td>`;
+      return `<td class="${isBest ? 'best' : ''}" style="cursor:pointer;" onclick="editPrice(${p.id}, '${s.id}', '${ex ? ex.label.replace(/'/g, "\\'") : ''}', '${ex ? ex.unit_price : ''}')">${c}${searchLink}</td>`;
     }).join('');
     return `<tr><td>${p.name}</td>${cells}<td><button style="background:#dc2626;padding:5px 8px;" onclick="delProd(${p.id})">✕</button></td></tr>`;
   }).join('');
