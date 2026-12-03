@@ -313,7 +313,7 @@ function render(){
     const term = p.name.split('(')[0].trim().split(' ').slice(0, 3).join(' ');
     const cells=act.map(s=>{
       const e=p.results[s.id],ex=e?e.exact:null,isB=(ex&&ex.unit_price>0&&ex.unit_price===minU);
-      const link='<a class="link-btn" href="https://google.com(s.name+' '+term)+'" target="_blank" rel="noopener">🔍 Vérifier</a>';
+      const link = '<a class="link-btn" href="https://google.com' + encodeURIComponent(s.name + ' ' + term) + '" target="_blank" rel="noopener">🔍 Vérifier</a>';
       const edit='<button type="button" class="link-btn" style="margin-left:4px" data-pid="'+p.id+'" data-sid="'+s.id+'" data-val="'+(ex?ex.unit_price:'')+'" onclick="editPrice(Number(this.dataset.pid),this.dataset.sid,this.dataset.val)">✏️</button>';
       const c=ex?'<span class="prod-label">'+ex.label+'</span>'+(ex.unit_price>0?'<span class="main-price">'+ex.unit_price.toFixed(2)+' €/'+ex.unit+'</span>':''):'<span style="color:#94a3b8">-</span>';
       return '<td class="'+(isB?'best':'')+'">'+c+'<div>'+link+edit+'</div></td>';
