@@ -122,14 +122,12 @@ def extract_price_from_web(query, store, factor, unit):
             pm = re.search(r'(\d+[.,]\d{2})\s?(?:€|eur|euros)', snippet, re.IGNORECASE)
             if pm:
                 val = float(pm.group(1).replace(",", "."))
-                local_factor, local_unit = parse_quantity_to_kg_or_l("", snippet)
-                used_factor = local_factor if local_unit != "pièce" else factor
-                used_unit = local_unit if local_unit != "pièce" else unit
-                if used_unit == "pièce" and unit != "pièce": continue
+                used_factor = factor if unit != "pièce" else 1.0
                 if used_factor <= 0.5 and val > 9.0: continue
-                if 0.25 <= val <= 40.0:
+                if 0.25 <= val <= 40.0 and unit != "pièce":
                     u_price = round(val / used_factor, 2)
-                    return {"label": f"{title[:24]} ({val:.2f} €)", "unit_price": u_price, "unit": used_unit}
+                    return {"label": f"{title[:24]} ({val:.2f} €)", "unit_price": u_price, "unit": unit}
+
     except Exception as e:
         return {"label": f"Err: {str(e)[:18]}", "unit_price": 0.0, "unit": unit}
 
@@ -344,7 +342,11 @@ def api_add_selected():
                 found = extract_price_from_web(it["label"], s, factor, unit)
                 if found:
                     results[s["id"]] = {"exact": found, "promo": None}
-                    data["products"] = [p for p in data["products"] if p["name"].lower() != it["label"].lower()]
+        valid_prices = [v["exact"]["unit_price"] for v in results.values() if v["exact"]["unit_price"] > 0]
+        if len(valid_prices) >= 2:
+            min_p = min(valid_prices)
+            results = {k: v for k, v in results.items() if v["exact"]["unit_price"] <= min_p * 2.5}
+        data["products"] = [p for p in data["products"] if p["name"].lower() != it["label"].lower()]
         data["products"].append({"id": len(data["products"]) + 100 + len(it["label"]), "name": it["label"], "factor": factor, "unit": unit, "results": results})
     save_data(data)
     return jsonify(data)
@@ -359,6 +361,10 @@ def api_refresh_all():
                 found = extract_price_from_web(p["name"], s, p.get("factor", 1.0), p.get("unit", "kg/L"))
                 if found:
                     results[s["id"]] = {"exact": found, "promo": None}
+        valid_prices = [v["exact"]["unit_price"] for v in results.values() if v["exact"]["unit_price"] > 0]
+        if len(valid_prices) >= 2:
+            min_p = min(valid_prices)
+            results = {k: v for k, v in results.items() if v["exact"]["unit_price"] <= min_p * 2.5}
         p["results"] = results
     save_data(data)
     return jsonify(data)
