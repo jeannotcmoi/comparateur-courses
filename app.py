@@ -499,6 +499,15 @@ async function editPrice(prodId, storeId, currentLabel, currentVal) {
 }
 async function delProd(prodId) { const r = await fetch('/api/del_product', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ prodId }) }); state = await r.json(); render(); }
 function toggleCheck(id) { checkedItems[id] = !checkedItems[id]; render(); }
+function openVerify(prodIdx, storeId) {
+  const p = state.products[prodIdx];
+  const s = state.stores.find(x => x.id === storeId);
+  if (!p || !s) return;
+  const cleanTerm = p.name.replace(/\([^)]*\)/g, '').replace(/[0-9.,]+(g|kg|ml|l|cl)\b/gi, '').trim().split(/\s+/).slice(0, 3).join(' ');
+  const q = (s.domain ? 'site:' + s.domain + ' ' : s.name + ' ') + cleanTerm;
+  window.open('https://google.com' + encodeURIComponent(q), '_blank');
+}
+
 function render() {
   document.getElementById('favBox').innerHTML = (state.favorites || []).map((f, i) => {
     const sel = selectedFavs.has(i);
@@ -508,16 +517,14 @@ function render() {
   document.getElementById('storeChips').innerHTML = state.stores.map(s => '<span class="store-chip ' + (s.active ? 'active' : '') + '" onclick="toggleStore(\'' + s.id + '\')">' + (s.active ? '✓' : '+') + ' ' + s.name + ' (' + s.country + ')</span>').join('');
   document.getElementById('tHead').innerHTML = '<tr><th>Produit sélectionné</th>' + activeStores.map(s => '<th><span class="tag ' + s.country.toLowerCase() + '">' + s.country + '</span><br>' + s.name + '</th>').join('') + '<th></th></tr>';
   const byStore = {}; activeStores.forEach(s => byStore[s.id] = []);
-  document.getElementById('tBody').innerHTML = state.products.map(p => {
+  document.getElementById('tBody').innerHTML = state.products.map((p, pIdx) => {
     let minUnit = Infinity, bestStoreId = null;
     activeStores.forEach(s => { const e = p.results[s.id]; if (e && e.exact && e.exact.unit_price > 0 && e.exact.unit_price < minUnit) { minUnit = e.exact.unit_price; bestStoreId = s.id; } });
     if (bestStoreId) byStore[bestStoreId].push({ p, info: p.results[bestStoreId].exact });
-    const cleanTerm = p.name.replace(/\([^)]*\)/g, '').replace(/[0-9.,]+(g|kg|ml|l|cl)\b/gi, '').trim().split(/\s+/).slice(0, 3).join(' ');
     const cells = activeStores.map(s => {
       const e = p.results[s.id], ex = e ? e.exact : null, isBest = (ex && ex.unit_price > 0 && ex.unit_price === minUnit);
-      const gUrl = 'https://google.com' + encodeURIComponent((s.domain ? 'site:' + s.domain + ' ' : s.name + ' ') + cleanTerm);
-      const searchLink = '<button type="button" class="link-btn" style="cursor:pointer;" onclick="window.open(\'' + gUrl.replace(/'/g, "%27") + '\', \'_blank\')">🔍 Vérifier</button>';
-      const editBtn = '<button type="button" class="link-btn" style="cursor:pointer;margin-left:4px;" onclick="editPrice(' + p.id + ', \'' + s.id + '\', \'' + (ex ? ex.label.replace(/'/g, "\\'") : '') + '\', \'' + (ex ? ex.unit_price : '') + '\')">✏️</button>';
+      const searchLink = '<button type="button" class="link-btn" style="cursor:pointer;" onclick="openVerify(' + pIdx + ', \'' + s.id + '\')">🔍 Vérifier</button>';
+      const editBtn = '<button type="button" class="link-btn" style="cursor:pointer;margin-left:4px;" onclick="editPrice(' + p.id + ', \'' + s.id + '\', \'\', \'' + (ex ? ex.unit_price : '') + '\')">✏️</button>';
       let c = ex ? '<span class="prod-label">' + ex.label + '</span>' + (ex.unit_price > 0 ? '<span class="main-price">' + ex.unit_price.toFixed(2) + ' €/' + ex.unit + '</span>' : '') : '<span style="color:#94a3b8;">-</span>';
       return '<td class="' + (isBest ? 'best' : '') + '">' + c + '<div style="margin-top:4px;">' + searchLink + editBtn + '</div></td>';
     }).join('');
