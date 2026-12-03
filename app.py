@@ -52,11 +52,8 @@ def parse_quantity_to_kg_or_l(qty_str, full_name=""):
     combined = f"{qty_str} {full_name}"
     m_pack = re.search(r'(\d+)\s?[x×*]\s?(\d+(?:[.,]\d+)?)\s*(kg|g|gr|l|ml|cl|litre|litres)\b', combined, re.IGNORECASE)
     if m_pack:
-        count = int(m_pack.group(1))
-        val = float(m_pack.group(2).replace(",", "."))
-        u = m_pack.group(3).lower()
-        total = count * val
-        pack_txt = f"Vendu par {count} × {val:g} {m_pack.group(3)}"
+        count, val, u = int(m_pack.group(1)), float(m_pack.group(2).replace(",", ".")), m_pack.group(3).lower()
+        total, pack_txt = count * val, f"Vendu par {count} × {val:g} {m_pack.group(3)}"
         if u in ["g", "gr"] and total > 0: return total / 1000.0, "kg", pack_txt
         if u == "kg" and total > 0: return total, "kg", pack_txt
         if u == "ml" and total > 0: return total / 1000.0, "L", pack_txt
@@ -64,10 +61,9 @@ def parse_quantity_to_kg_or_l(qty_str, full_name=""):
         if u in ["l", "litre", "litres"] and total > 0: return total, "L", pack_txt
 
     m = re.search(r'(\d+(?:[.,]\d+)?)\s*(kg|g|gr|l|ml|cl|litre|litres)\b', combined, re.IGNORECASE)
-    if not m:
-        return 1.0, "pièce", "Vendu à l'unité"
-    val = float(m.group(1).replace(",", "."))
-    u = m.group(2).lower()
+    if not m: return 1.0, "pièce", "Vendu à l'unité"
+    val, u = float(m.group(1).replace(",", ".")), m.group(2).lower()
+    if u in ["l", "litre", "litres"] and val > 25.0: return 1.0, "pièce", "Vendu à l'unité"
     single_txt = f"Vendu en {val:g} {m.group(2)}"
     if u in ["g", "gr"] and val > 0: return val / 1000.0, "kg", single_txt
     if u == "kg" and val > 0: return val, "kg", single_txt
@@ -78,125 +74,72 @@ def parse_quantity_to_kg_or_l(qty_str, full_name=""):
 
 def extract_price_from_web(query, store, factor, unit, fmt="all"):
     api_key = os.environ.get("SERPER_API_KEY", "").strip()
-    if not api_key:
-        return {"label": "⚠️ Clé SERPER manquante", "unit_price": 0.0, "unit": unit, "is_alt": False}
-
+    if not api_key: return {"label": "⚠️ Clé SERPER manquante", "unit_price": 0.0, "unit": unit, "is_alt": False}
     raw_words = re.sub(r'[()-]', ' ', query).split()
-    store_brands = {"boni", "everyday", "delhaize", "carrefour", "auchan", "leclerc", "repere", "repère"}
-    clean_words = [w for w in raw_words if w.lower() not in store_brands]
+    clean_words = [w for w in raw_words if w.lower() not in {"boni", "everyday", "delhaize", "carrefour", "auchan", "leclerc", "repere", "repère"}]
     short_q = " ".join(clean_words[:4])
-    no_unit_words = [w for w in clean_words if not re.match(r'^\d+(?:[.,]\d+)?(ml|g|l|kg|cl|litre|litres)?$', w, re.I)]
-    must_have = [w.lower() for w in no_unit_words if len(w) >= 4 and w.lower() != "bio"][:2]
-
+    must_have = [w.lower() for w in clean_words if len(w) >= 4 and not re.match(r'^\d', w) and w.lower() != "bio"][:2]
     brand_kw = (store.get("brand_kw") or store["name"].split()[0]).lower()
     domain = (store.get("domain") or "").lower()
     is_be = (store.get("country") == "BE")
-    country_code = "be" if is_be else "fr"
-
-    aliases = [brand_kw.split()[0]]
-    if "colruyt" in brand_kw: aliases.append("collect")
-    if "leclerc" in brand_kw: aliases.append("leclerc")
-    bad_titles = ("tous les produits", "produits |", "conserves", "page 2", "promos et prix")
+    aliases = [brand_kw.split()[0]] + (["collect"] if "colruyt" in brand_kw else [])
     fmt_kw = {"bottle": "bouteille", "can": "canette", "pack": "pack", "single": ""}.get(fmt, "")
 
-    def query_serper(q_str, strict_store=True):
+    def query_serper(q_str):
         conn = http.client.HTTPSConnection("google.serper.dev", timeout=8)
-        payload = json.dumps({"q": q_str, "gl": country_code, "hl": "fr", "num": 8, "tbs": "qdr:y"})
-        headers = {"X-API-KEY": api_key, "Content-Type": "application/json"}
-        conn.request("POST", "/search", payload, headers)
+        conn.request("POST", "/search", json.dumps({"q": q_str, "gl": "be" if is_be else "fr", "hl": "fr", "num": 8}), {"X-API-KEY": api_key, "Content-Type": "application/json"})
         res = conn.getresponse()
-        raw_text = res.read().decode("utf-8", errors="ignore")
         if res.status != 200: return None
-        data = json.loads(raw_text)
-        for org in data.get("organic", []):
-            title = org.get("title", "")
-            title_low = title.lower()
-            link = (org.get("link") or "").lower()
+        for org in json.loads(res.read().decode("utf-8", "ignore")).get("organic", []):
+            title, link = org.get("title", ""), (org.get("link") or "").lower()
             snippet = f"{title} {org.get('snippet', '')}"
-            snip_low = snippet.lower()
-            if re.search(r'\b(2020|2021|2022|2023|2024|2025)\b', snippet): continue
-            if is_be and ".fr/" in link: continue
-            if (not is_be) and ".be/" in link: continue
-            if strict_store and not (any(a in title_low or a in link for a in aliases) or (domain and domain in link)): continue
-            if any(bt in title_low for bt in bad_titles): continue
-            if must_have and not any(mw in snip_low for mw in must_have): continue
+            if (is_be and ".fr/" in link) or (not is_be and ".be/" in link): continue
+            if not (any(a in title.lower() or a in link for a in aliases) or (domain and domain in link)): continue
+            if any(bt in title.lower() for bt in ("tous les produits", "produits |", "conserves", "page 2")): continue
+            if must_have and not any(mw in snippet.lower() for mw in must_have): continue
+            if re.search(r'\b(2020|2021|2022|2023)\b', snippet): continue
 
-            web_factor, web_unit, cond_label = parse_quantity_to_kg_or_l("", snippet)
-            if web_unit == "pièce":
-                web_factor, web_unit, cond_label = parse_quantity_to_kg_or_l("", query)
+            wf, wu, cond = parse_quantity_to_kg_or_l("", snippet)
+            if wu == "pièce": wf, wu, cond = parse_quantity_to_kg_or_l("", query)
+            is_can, is_pack = ("cl" in cond.lower() or "ml" in cond.lower()), ("×" in cond or "pack" in snippet.lower())
+            is_alt = (fmt == "bottle" and is_can) or (fmt == "single" and is_pack)
+            if (fmt == "can" and not is_can) or (fmt == "pack" and not is_pack): continue
+            tag = "🔥 Promo autre format • " if is_alt else ""
 
-            is_can = ("cl" in cond_label.lower() or "ml" in cond_label.lower())
-            is_pack = ("×" in cond_label or "pack" in snip_low)
-            is_alt = False
-            if fmt == "bottle" and is_can: is_alt = True
-            elif fmt == "can" and not is_can: continue
-            elif fmt == "pack" and not is_pack: continue
-            elif fmt == "single" and is_pack: is_alt = True
-
-            alt_tag = "🔥 Promo autre format • " if is_alt else ""
-            prefix = "" if strict_store else f"Est. {'BE' if is_be else 'FR'} • "
-
-            um = re.search(r'(\d+[.,]\d{2})\s?€\s?/\s?(kg|l|litre)', snippet, re.IGNORECASE)
+            um = re.search(r'(\d+[.,]\d{2})\s?€\s?/\s?(kg|l|litre)', snippet, re.I)
             if um:
-                val = float(um.group(1).replace(",", "."))
-                u_detected = "L" if um.group(2).lower().startswith("l") else "kg"
-                if 0.15 <= val <= 150.0:
-                    return {"label": f"{alt_tag}{prefix}{cond_label}", "unit_price": val, "unit": u_detected, "is_alt": is_alt}
-
-            pm = re.search(r'(\d+[.,]\d{2})\s?(?:€|eur|euros)', snippet, re.IGNORECASE)
+                v = float(um.group(1).replace(",", "."))
+                if 0.15 <= v <= 150.0: return {"label": f"{tag}{cond}", "unit_price": v, "unit": "L" if um.group(2).lower().startswith("l") else "kg", "is_alt": is_alt}
+            pm = re.search(r'(\d+[.,]\d{2})\s?(?:€|eur|euros)', snippet, re.I)
             if pm:
-                val = float(pm.group(1).replace(",", "."))
-                used_factor = web_factor if web_unit != "pièce" else factor
-                used_unit = web_unit if web_unit != "pièce" else unit
-                if "×" in cond_label and val < 2.50: continue
-                if used_factor <= 0.5 and val > 12.0: continue
-                if 0.25 <= val <= 45.0:
-                    u_price = round(val / used_factor, 2) if used_factor > 0 else val
-                    return {"label": f"{alt_tag}{prefix}{cond_label} ({val:.2f} €)", "unit_price": u_price, "unit": used_unit, "is_alt": is_alt}
+                v = float(pm.group(1).replace(",", "."))
+                uf, uu = (wf, wu) if wu != "pièce" else (factor, unit)
+                if ("×" in cond and v < 2.50) or (uf <= 0.5 and v > 12.0): continue
+                if 0.25 <= v <= 45.0: return {"label": f"{tag}{cond} ({v:.2f} €)", "unit_price": round(v / uf, 2), "unit": uu, "is_alt": is_alt}
         return None
 
     try:
-        found = query_serper(f"{brand_kw} {short_q} {fmt_kw} prix", strict_store=True)
-        if found: return found
-        ref_dom = "delhaize.be" if is_be else "carrefour.fr"
-        found_ref = query_serper(f"{short_q} {fmt_kw} {ref_dom} prix", strict_store=False)
-        if found_ref: return found_ref
-        return query_serper(f"{short_q} {fmt_kw} prix {'belgique' if is_be else 'france'}", strict_store=False)
-    except Exception as e:
-        return {"label": f"Err: {str(e)[:18]}", "unit_price": 0.0, "unit": unit, "is_alt": False}
+        return query_serper(f"site:{domain} {short_q} {fmt_kw}" if domain else f"{brand_kw} {short_q} {fmt_kw} prix") or query_serper(f"{brand_kw} {short_q} {fmt_kw} prix")
+    except Exception:
+        return None
 
 def filter_row_results(results):
-    normal_prices = [v["exact"]["unit_price"] for v in results.values() if v["exact"]["unit_price"] > 0 and not v["exact"].get("is_alt")]
-    if normal_prices:
-        min_normal = min(normal_prices)
-        results = {
-            k: v for k, v in results.items()
-            if (not v["exact"].get("is_alt") and v["exact"]["unit_price"] <= min_normal * 2.5)
-            or (v["exact"].get("is_alt") and v["exact"]["unit_price"] < min_normal)
-        }
+    norms = sorted([v["exact"]["unit_price"] for v in results.values() if v["exact"]["unit_price"] > 0 and not v["exact"].get("is_alt")])
+    if len(norms) >= 2:
+        med = norms[len(norms) // 2]
+        results = {k: v for k, v in results.items() if (not v["exact"].get("is_alt") and med * 0.55 <= v["exact"]["unit_price"] <= med * 2.2) or (v["exact"].get("is_alt") and med * 0.55 <= v["exact"]["unit_price"] < norms[0])}
     return results
 
-def search_catalog_and_web(query):
-    q = urllib.parse.quote(query)
-    seen_codes, grouped = set(), {}
-    for dom in ["world.openfoodfacts.org", "world.openbeautyfacts.org"]:
-        try:
-            resp = requests.get(f"https://{dom}/cgi/search.pl?search_terms={q}&search_simple=1&action=process&json=1&page_size=8", headers={"User-Agent": "ComparateurBEFR/3.0"}, timeout=6)
-            for p in resp.json().get("products", []):
-                code = p.get("code")
-                name = (p.get("product_name_fr") or p.get("product_name") or "").strip()
-                brand_raw = (p.get("brands") or "Autre marque").split(",")[0].strip()
-                qty = (p.get("quantity") or "").strip()
-                if not name or not code or code in seen_codes: continue
-                seen_codes.add(code)
-                brand = brand_raw.title() if brand_raw else "Autre marque"
-                clean_name = name if name.lower().startswith(brand.lower()) else f"{brand} {name}"
-                label = f"{clean_name} ({qty})" if qty else clean_name
-                factor, unit, _ = parse_quantity_to_kg_or_l(qty, clean_name)
-                grouped.setdefault(brand, []).append({"code": code, "brand": brand, "label": label, "factor": factor, "unit": unit})
-        except Exception:
-            pass
-    return [{"brand": b, "items": grouped[b][:4]} for b in sorted(grouped.keys())]
+def fetch_all_stores_parallel(label, stores, factor, unit, fmt):
+    results = {}
+    with ThreadPoolExecutor(max_workers=9) as ex:
+        futs = {ex.submit(extract_price_from_web, label, s, factor, unit, fmt): s for s in stores if s["active"]}
+        for f, s in futs.items():
+            try:
+                res = f.result()
+                if res: results[s["id"]] = {"exact": res, "promo": None}
+            except Exception: pass
+    return filter_row_results(results)
 
 HTML_PAGE = """<!DOCTYPE html>
 <html lang="fr"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
