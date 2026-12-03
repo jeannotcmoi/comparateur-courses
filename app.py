@@ -265,8 +265,8 @@ HTML_PAGE = """<!DOCTYPE html>
       <div id="favBox" class="fav-grid"></div>
       <hr style="border:0;border-top:1px solid #e2e8f0;margin:12px 0;">
       <div class="search-bar">
-        <input type="text" id="prodInput" placeholder="Ajouter un produit (ex: Nutella, Gel douche, Jambon)..." onkeypress="if(event.key==='Enter') searchCatalog()">
-        <button id="searchBtn" onclick="searchCatalog()">🔍 Rechercher</button>
+        <input type="text" id="prodInput" placeholder="Ajouter un produit (ex: Nutella, Gel douche, Jambon)..." onkeypress="if(event.key==='Enter') addDirect()">
+        <button id="searchBtn" onclick="addDirect()">🔍 Rechercher</button>
       </div>
       <div id="status" style="margin-top:8px; font-size:0.85rem; color:#2563eb; font-weight:600;"></div>
       <div id="candidatesBox"></div>
@@ -285,6 +285,7 @@ HTML_PAGE = """<!DOCTYPE html>
     </div>
   </div>
   <div id="gsmView" style="display:none;"></div>
+  </div>
   <script>
 let state={stores:[],products:[],favorites:[]},isGsm=false,checkedItems={},selectedFavs=new Set();
 async function loadState(){const r=await fetch('/api/data');state=await r.json();render();}
