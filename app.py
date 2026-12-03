@@ -1,6 +1,7 @@
 from flask import Flask, request, jsonify, render_template_string
 import requests
 import urllib.parse
+import http.client
 import re
 import json
 import os
@@ -32,31 +33,30 @@ def save_data(data):
 
 def parse_quantity_to_kg_or_l(qty_str, full_name=""):
     combined = f"{qty_str} {full_name}"
-    m = re.search(r'(\d+(?:[.,]\d+)?)\s*(kg|g|gr|l|ml|cl)\b', combined, re.IGNORECASE)
+    m = re.search(r'(\d+(?:[.,]\d+)?)\s*(kg|g|gr|l|ml|cl|litre|litres)\b', combined, re.IGNORECASE)
     if not m:
         return 1.0, "pièce"
     val = float(m.group(1).replace(",", "."))
     u = m.group(2).lower()
-    if u in ["g", "gr"] and val > 0:
-        return val / 1000.0, "kg"
-    if u == "kg" and val > 0:
-        return val, "kg"
-    if u == "ml" and val > 0:
-        return val / 1000.0, "L"
-    if u == "cl" and val > 0:
-        return val / 100.0, "L"
-    if u == "l" and val > 0:
-        return val, "L"
+    if u in ["g", "gr"] and val > 0: return val / 1000.0, "kg"
+    if u == "kg" and val > 0: return val, "kg"
+    if u == "ml" and val > 0: return val / 1000.0, "L"
+    if u == "cl" and val > 0: return val / 100.0, "L"
+    if u in ["l", "litre", "litres"] and val > 0: return val, "L"
     return 1.0, "pièce"
 
 def extract_price_from_web(query, store, factor, unit, code=""):
-    import http.client
     api_key = os.environ.get("SERPER_API_KEY", "").strip()
     if not api_key:
         return {"label": "⚠️ Clé SERPER manquante", "unit_price": 0.0, "unit": unit}
 
     raw_words = re.sub(r'[()]', ' ', query).split()
-    short_q = " ".join([w for w in raw_words if not re.match(r'^\d+(?:[.,]\d+)?(ml|g|l|kg|cl)?$', w, re.I)][:3])
+    store_brands = {"boni", "everyday", "delhaize", "carrefour", "auchan", "leclerc", "repere", "repère"}
+    clean_words = [w for w in raw_words if not re.match(r'^\d+(?:[.,]\d+)?(ml|g|l|kg|cl|litre|litres)?$', w, re.I)]
+    generic_words = [w for w in clean_words if w.lower() not in store_brands] or clean_words
+    short_q = " ".join(generic_words[:3])
+    must_have = [w.lower() for w in generic_words if len(w) >= 4 and w.lower() != "bio"][:2]
+
     brand_kw = (store.get("brand_kw") or store["name"].split()[0]).lower()
     domain = (store.get("domain") or "").lower()
     country_code = "be" if store.get("country") == "BE" else "fr"
@@ -67,8 +67,7 @@ def extract_price_from_web(query, store, factor, unit, code=""):
 
     try:
         conn = http.client.HTTPSConnection("google.serper.dev", timeout=8)
-        q = f"{brand_kw} {short_q} prix"
-        payload = json.dumps({"q": q, "gl": country_code, "hl": "fr", "num": 8})
+        payload = json.dumps({"q": f"{brand_kw} {short_q} prix", "gl": country_code, "hl": "fr", "num": 8})
         headers = {"X-API-KEY": api_key, "Content-Type": "application/json"}
         conn.request("POST", "/search", payload, headers)
         res = conn.getresponse()
@@ -81,41 +80,33 @@ def extract_price_from_web(query, store, factor, unit, code=""):
             title = org.get("title", "")
             link = (org.get("link") or "").lower()
             snippet = f"{title} {org.get('snippet', '')}"
-            # Vérifier que le résultat appartient bien à l'enseigne demandée
+            snip_low = snippet.lower()
+
             if not (any(a in title.lower() or a in link for a in aliases) or (domain and domain in link)):
                 continue
+            if must_have and not any(mw in snip_low for mw in must_have):
+                continue
+            if re.search(r'\b(lot\s+de\s+\d|\d+\s?x\s?\d+)\b', snip_low):
+                continue
 
-            # 1. Priorité au prix au kg / L directement affiché sur le site du magasin
             um = re.search(r'(\d+[.,]\d{2})\s?€\s?/\s?(kg|l|litre)', snippet, re.IGNORECASE)
             if um:
                 val = float(um.group(1).replace(",", "."))
-                if 0.15 <= val <= 200.0:
+                if 0.15 <= val <= 150.0:
                     return {"label": f"{title[:26]}...", "unit_price": val, "unit": unit}
 
-            # 2. Sinon prix paquet divisé par le poids/volume détecté
             pm = re.search(r'(\d+[.,]\d{2})\s?(?:€|eur|euros)', snippet, re.IGNORECASE)
             if pm:
                 val = float(pm.group(1).replace(",", "."))
-                if 0.25 <= val <= 80.0:
-                    # Détecter si le snippet mentionne un poids/volume spécifique (ex: 250g, 1.5L)
+                if 0.25 <= val <= 60.0:
                     local_factor, local_unit = parse_quantity_to_kg_or_l("", snippet)
-                    used_factor = local_factor if local_unit == unit else factor
+                    used_factor = local_factor if (local_unit == unit and local_factor > 0) else factor
                     u_price = round(val / used_factor, 2) if used_factor > 0 else val
                     return {"label": f"{title[:24]} ({val:.2f} €)", "unit_price": u_price, "unit": unit}
     except Exception as e:
         return {"label": f"Err: {str(e)[:18]}", "unit_price": 0.0, "unit": unit}
 
     return None
-
-def clean_query_words(label):
-    # Supprime les parenthèses et les mots répétés (ex: "Coca-Cola Coca-Cola Original (1 L)" -> "Coca-Cola Original 1 L")
-    txt = re.sub(r'[()]', ' ', label)
-    words = txt.split()
-    dedup = []
-    for w in words:
-        if not dedup or w.lower() != dedup[-1].lower():
-            dedup.append(w)
-    return " ".join(dedup[:6])
 
 def search_catalog_and_web(query, stores):
     q = urllib.parse.quote(query)
@@ -128,13 +119,13 @@ def search_catalog_and_web(query, stores):
                 name = (p.get("product_name_fr") or p.get("product_name") or "").strip()
                 brand_raw = (p.get("brands") or "Autre marque").split(",")[0].strip()
                 qty = (p.get("quantity") or "").strip()
-                if not name or not code or code in seen_codes: continue
+                if not name or not code or code in seen_codes:
+                    continue
                 seen_codes.add(code)
                 brand = brand_raw.title() if brand_raw else "Autre marque"
-                # Éviter de répéter la marque si elle est déjà dans le nom du produit
                 clean_name = name if name.lower().startswith(brand.lower()) else f"{brand} {name}"
                 label = f"{clean_name} ({qty})" if qty else clean_name
-                factor, unit = parse_quantity_to_kg_or_l(qty)
+                factor, unit = parse_quantity_to_kg_or_l(qty, clean_name)
                 grouped.setdefault(brand, []).append({"code": code, "brand": brand, "label": label, "factor": factor, "unit": unit, "results": {}})
         except Exception:
             pass
@@ -195,6 +186,7 @@ HTML_PAGE = """<!DOCTYPE html>
     </div>
   </div>
 </div>
+
 <script>
 let state = { stores: [], products: [] }, lastSearchGroups = [];
 async function loadState() { const r = await fetch('/api/data'); state = await r.json(); render(); }
@@ -230,7 +222,7 @@ async function addSelected() {
 }
 async function addDirect(label) {
   const st = document.getElementById('status'); st.textContent = "⏳ Interrogation du web en cours...";
-  const r = await fetch('/api/add_selected', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ items: [{ label, factor: 1, unit: "kg/L" }] }) });
+  const r = await fetch('/api/add_selected', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ items: [{ label, direct: true }] }) });
   state = await r.json(); document.getElementById('prodInput').value = ''; document.getElementById('candidatesBox').innerHTML = ''; st.textContent = "✅ Terminé !"; render();
 }
 async function toggleStore(id) { const r = await fetch('/api/toggle_store', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ id }) }); state = await r.json(); render(); }
@@ -265,6 +257,7 @@ function render() {
 }
 loadState();
 </script></body></html>"""
+
 @app.route("/")
 def index():
     return render_template_string(HTML_PAGE)
@@ -282,13 +275,17 @@ def api_search_catalog():
 def api_add_selected():
     data = load_data()
     for it in request.json.get("items", []):
+        if it.get("direct"):
+            factor, unit = parse_quantity_to_kg_or_l("", it["label"])
+        else:
+            factor, unit = it.get("factor", 1.0), it.get("unit", "kg/L")
         results = {}
         for s in data["stores"]:
             if s["active"]:
-                found = extract_price_from_web(it["label"], s, it.get("factor", 1.0), it.get("unit", "kg/L"), it.get("code", ""))
+                found = extract_price_from_web(it["label"], s, factor, unit, it.get("code", ""))
                 if found:
                     results[s["id"]] = {"exact": found, "promo": None}
-        data["products"].append({"id": len(data["products"]) + 100 + len(it["label"]), "name": it["label"], "unit": it.get("unit", "kg/L"), "results": results})
+        data["products"].append({"id": len(data["products"]) + 100 + len(it["label"]), "name": it["label"], "unit": unit, "results": results})
     save_data(data)
     return jsonify(data)
 
