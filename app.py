@@ -510,7 +510,6 @@ function openVerify(prodIdx, storeId) {
   const q = (s.domain ? 'site:' + s.domain + ' ' : s.name + ' ') + cleanTerm;
   window.open('https://google.com' + encodeURIComponent(q), '_blank');
 }
-
 function render() {
   document.getElementById('favBox').innerHTML = (state.favorites || []).map((f, i) => {
     const sel = selectedFavs.has(i);
@@ -520,13 +519,14 @@ function render() {
   document.getElementById('storeChips').innerHTML = state.stores.map(s => '<span class="store-chip ' + (s.active ? 'active' : '') + '" onclick="toggleStore(\'' + s.id + '\')">' + (s.active ? '✓' : '+') + ' ' + s.name + ' (' + s.country + ')</span>').join('');
   document.getElementById('tHead').innerHTML = '<tr><th>Produit sélectionné</th>' + activeStores.map(s => '<th><span class="tag ' + s.country.toLowerCase() + '">' + s.country + '</span><br>' + s.name + '</th>').join('') + '<th></th></tr>';
   const byStore = {}; activeStores.forEach(s => byStore[s.id] = []);
-  document.getElementById('tBody').innerHTML = state.products.map((p, pIdx) => {
+  document.getElementById('tBody').innerHTML = state.products.map(p => {
     let minUnit = Infinity, bestStoreId = null;
     activeStores.forEach(s => { const e = p.results[s.id]; if (e && e.exact && e.exact.unit_price > 0 && e.exact.unit_price < minUnit) { minUnit = e.exact.unit_price; bestStoreId = s.id; } });
     if (bestStoreId) byStore[bestStoreId].push({ p, info: p.results[bestStoreId].exact });
+    const cleanTerm = p.name.replace(/\([^)]*\)/g, '').split(/\s+/).slice(0, 3).join(' ');
     const cells = activeStores.map(s => {
       const e = p.results[s.id], ex = e ? e.exact : null, isBest = (ex && ex.unit_price > 0 && ex.unit_price === minUnit);
-      const searchLink = '<button type="button" class="link-btn" style="cursor:pointer;" onclick="openVerify(' + pIdx + ', \'' + s.id + '\')">🔍 Vérifier</button>';
+      const searchLink = '<a class="link-btn" href="https://google.com' + encodeURIComponent(s.name + ' ' + cleanTerm) + '" target="_blank" rel="noopener">🔍 Vérifier</a>';
       const editBtn = '<button type="button" class="link-btn" style="cursor:pointer;margin-left:4px;" onclick="editPrice(' + p.id + ', \'' + s.id + '\', \'\', \'' + (ex ? ex.unit_price : '') + '\')">✏️</button>';
       let c = ex ? '<span class="prod-label">' + ex.label + '</span>' + (ex.unit_price > 0 ? '<span class="main-price">' + ex.unit_price.toFixed(2) + ' €/' + ex.unit + '</span>' : '') : '<span style="color:#94a3b8;">-</span>';
       return '<td class="' + (isBest ? 'best' : '') + '">' + c + '<div style="margin-top:4px;">' + searchLink + editBtn + '</div></td>';
@@ -539,9 +539,7 @@ function render() {
   }).join('') || '<div class="card">Ajoutez des articles en vue PC pour générer votre liste de courses par magasin.</div>';
 }
 loadState();
-
 </script></body></html>"""
-
 
 @app.route("/")
 def index():
