@@ -500,13 +500,13 @@ async function editPrice(prodId, storeId, currentLabel, currentVal) {
 async function delProd(prodId) { const r = await fetch('/api/del_product', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ prodId }) }); state = await r.json(); render(); }
 function toggleCheck(id) { checkedItems[id] = !checkedItems[id]; render(); }
 function render() {
-    document.getElementById('favBox').innerHTML = (state.favorites || []).map((f, i) => {
+  document.getElementById('favBox').innerHTML = (state.favorites || []).map((f, i) => {
     const sel = selectedFavs.has(i);
     return '<span class="fav-pill" style="' + (sel ? 'background:#1e3a8a;color:white;' : '') + '" onclick="toggleFavSelect(' + i + ')">' + (sel ? '✓' : '+') + ' ' + f.label + ' <span class="fav-del" style="' + (sel ? 'color:#fca5a5;' : '') + '" onclick="delFav(event, ' + i + ')">×</span></span>';
   }).join('') + (selectedFavs.size > 0 ? '<button class="btn-green" style="margin-left:8px;" onclick="launchSelectedFavs()">🚀 Comparer (' + selectedFavs.size + ')</button>' : '');
   const activeStores = state.stores.filter(s => s.active);
-  document.getElementById('storeChips').innerHTML = state.stores.map(s => `<span class="store-chip ${s.active ? 'active' : ''}" onclick="toggleStore('${s.id}')">${s.active ? '✓' : '+'} ${s.name} (${s.country})</span>`).join('');
-  document.getElementById('tHead').innerHTML = '<tr><th>Produit sélectionné</th>' + activeStores.map(s => `<th><span class="tag ${s.country.toLowerCase()}">${s.country}</span><br>${s.name}</th>`).join('') + '<th></th></tr>';
+  document.getElementById('storeChips').innerHTML = state.stores.map(s => '<span class="store-chip ' + (s.active ? 'active' : '') + '" onclick="toggleStore(\'' + s.id + '\')">' + (s.active ? '✓' : '+') + ' ' + s.name + ' (' + s.country + ')</span>').join('');
+  document.getElementById('tHead').innerHTML = '<tr><th>Produit sélectionné</th>' + activeStores.map(s => '<th><span class="tag ' + s.country.toLowerCase() + '">' + s.country + '</span><br>' + s.name + '</th>').join('') + '<th></th></tr>';
   const byStore = {}; activeStores.forEach(s => byStore[s.id] = []);
   document.getElementById('tBody').innerHTML = state.products.map(p => {
     let minUnit = Infinity, bestStoreId = null;
@@ -515,18 +515,21 @@ function render() {
     const cleanTerm = p.name.replace(/\([^)]*\)/g, '').replace(/[0-9.,]+(g|kg|ml|l|cl)\b/gi, '').trim().split(/\s+/).slice(0, 3).join(' ');
     const cells = activeStores.map(s => {
       const e = p.results[s.id], ex = e ? e.exact : null, isBest = (ex && ex.unit_price > 0 && ex.unit_price === minUnit);
-      const searchLink = `<a class="link-btn" href="https://google.com{encodeURIComponent((s.domain ? 'site:' + s.domain + ' ' : s.name + ' ') + cleanTerm)}" target="_blank" rel="noopener" onclick="event.stopPropagation()">🔍 Vérifier</a>`;
-      let c = ex ? `<span class="prod-label">${ex.label}</span>${ex.unit_price > 0 ? `<span class="main-price">${ex.unit_price.toFixed(2)} €/${ex.unit}</span>` : ''}` : `<span style="color:#94a3b8;">-</span>`;
-      return `<td class="${isBest ? 'best' : ''}" style="cursor:pointer;" onclick="editPrice(${p.id}, '${s.id}', '${ex ? ex.label.replace(/'/g, "\\'") : ''}', '${ex ? ex.unit_price : ''}')">${c}${searchLink}</td>`;
+      const gUrl = 'https://google.com' + encodeURIComponent((s.domain ? 'site:' + s.domain + ' ' : s.name + ' ') + cleanTerm);
+      const searchLink = '<button type="button" class="link-btn" style="cursor:pointer;" onclick="window.open(\'' + gUrl.replace(/'/g, "%27") + '\', \'_blank\')">🔍 Vérifier</button>';
+      const editBtn = '<button type="button" class="link-btn" style="cursor:pointer;margin-left:4px;" onclick="editPrice(' + p.id + ', \'' + s.id + '\', \'' + (ex ? ex.label.replace(/'/g, "\\'") : '') + '\', \'' + (ex ? ex.unit_price : '') + '\')">✏️</button>';
+      let c = ex ? '<span class="prod-label">' + ex.label + '</span>' + (ex.unit_price > 0 ? '<span class="main-price">' + ex.unit_price.toFixed(2) + ' €/' + ex.unit + '</span>' : '') : '<span style="color:#94a3b8;">-</span>';
+      return '<td class="' + (isBest ? 'best' : '') + '">' + c + '<div style="margin-top:4px;">' + searchLink + editBtn + '</div></td>';
     }).join('');
-    return `<tr><td>${p.name}</td>${cells}<td><button style="background:#dc2626;padding:5px 8px;" onclick="delProd(${p.id})">✕</button></td></tr>`;
+    return '<tr><td>' + p.name + '</td>' + cells + '<td><button style="background:#dc2626;padding:5px 8px;" onclick="delProd(' + p.id + ')">✕</button></td></tr>';
   }).join('');
   document.getElementById('gsmView').innerHTML = activeStores.filter(s => byStore[s.id].length > 0).map(s => {
-    const rows = byStore[s.id].map(it => `<label class="gsm-item"><input type="checkbox" ${checkedItems[it.p.id] ? 'checked' : ''} onchange="toggleCheck(${it.p.id})"><div class="${checkedItems[it.p.id] ? 'done-txt' : ''}"><strong>${it.p.name}</strong><br><small style="color:#15803d;">${it.info.label} • <strong>${it.info.unit_price.toFixed(2)} €/${it.info.unit}</strong></small></div></label>`).join('');
-    return `<div class="gsm-card"><h3 style="margin:0 0 8px 0;color:#1e3a8a;">🏪 ${s.name} (${s.country})</h3>${rows}</div>`;
+    const rows = byStore[s.id].map(it => '<label class="gsm-item"><input type="checkbox" ' + (checkedItems[it.p.id] ? 'checked' : '') + ' onchange="toggleCheck(' + it.p.id + ')"><div class="' + (checkedItems[it.p.id] ? 'done-txt' : '') + '"><strong>' + it.p.name + '</strong><br><small style="color:#15803d;">' + it.info.label + ' • <strong>' + it.info.unit_price.toFixed(2) + ' €/' + it.info.unit + '</strong></small></div></label>').join('');
+    return '<div class="gsm-card"><h3 style="margin:0 0 8px 0;color:#1e3a8a;">🏪 ' + s.name + ' (' + s.country + ')</h3>' + rows + '</div>';
   }).join('') || '<div class="card">Ajoutez des articles en vue PC pour générer votre liste de courses par magasin.</div>';
 }
 loadState();
+
 </script></body></html>"""
 
 
