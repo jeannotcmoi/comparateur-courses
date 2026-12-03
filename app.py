@@ -354,14 +354,8 @@ async function searchCatalog() {
 </div>
 
 <script>
-let state = { stores: [], products: [], favorites: [] }, lastSearchGroups = [], isGsm = false, checkedItems = {}, selectedFavs = new Set();
-
-async function loadState() {
-  const r = await fetch('/api/data');
-  state = await r.json();
-  render();
-}
-
+let state = { stores: [], products: [], favorites: [] }, lastSearchGroups = [], isGsm = false, checkedItems = {};
+async function loadState() { const r = await fetch('/api/data'); state = await r.json(); render(); }
 function toggleMode() {
   isGsm = !isGsm;
   document.getElementById('pcView').style.display = isGsm ? 'none' : 'block';
@@ -369,195 +363,169 @@ function toggleMode() {
   document.getElementById('modeBtn').textContent = isGsm ? '💻 Vue Tableau (PC)' : '📱 Vue Magasin (GSM)';
   render();
 }
-
 function exportBackup() {
   const blob = new Blob([JSON.stringify(state, null, 2)], {type: 'application/json'});
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  a.download = 'mes_courses_befr.json';
-  a.click();
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'mes_courses_befr.json'; a.click();
 }
-
 async function importBackup(e) {
-  const file = e.target.files[0];
-  if (!file) return;
+  const file = e.target.files[0]; if (!file) return;
   const txt = await file.text();
   const r = await fetch('/api/import_data', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: txt });
-  state = await r.json();
-  render();
-  alert("Liste restaurée !");
+  state = await r.json(); render(); alert("✅ Liste restaurée !");
 }
-
-function toggleFavSelect(idx) {
-  if (selectedFavs.has(idx)) selectedFavs.delete(idx);
-  else selectedFavs.add(idx);
-  render();
+async function pickFav(idx) {
+  const fav = state.favorites[idx], fmt = document.getElementById('fmtSelect').value, st = document.getElementById('status');
+  st.textContent = `⏳ Recherche des prix actuels pour "${fav.label}"...`;
+  const r = await fetch('/api/add_selected', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ items: [fav], fmt }) });
+  state = await r.json(); st.textContent = `✅ "${fav.label}" comparé !`; render();
 }
-
-async function launchSelectedFavs() {
-  if (selectedFavs.size === 0) return;
-  const items = Array.from(selectedFavs).map(i => state.favorites[i]);
-  const fmt = document.getElementById('fmtSelect').value, st = document.getElementById('status');
-  st.textContent = "⏳ Recherche en cours...";
-  const r = await fetch('/api/add_selected', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ items, fmt }) });
-  state = await r.json();
-  selectedFavs.clear();
-  st.textContent = "✅ Comparaison terminée !";
-  render();
-}
-
 async function delFav(e, idx) {
   e.stopPropagation();
   const r = await fetch('/api/del_fav', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ idx }) });
-  selectedFavs.clear();
-  state = await r.json();
-  render();
+  state = await r.json(); render();
 }
-
 async function refreshAll() {
   if (state.products.length === 0) return;
   const btn = document.getElementById('refreshBtn'), st = document.getElementById('status');
-  btn.disabled = true;
-  st.textContent = "⏳ Actualisation en cours...";
+  btn.disabled = true; st.textContent = "⏳ Actualisation des prix en cours...";
   const r = await fetch('/api/refresh_all', { method: 'POST' });
-  state = await r.json();
-  btn.disabled = false;
-  st.textContent = "✅ Prix actualisés !";
-  render();
+  state = await r.json(); btn.disabled = false; st.textContent = "✅ Tous les prix ont été actualisés !"; render();
 }
-
 async function searchCatalog() {
   const inp = document.getElementById('prodInput'), btn = document.getElementById('searchBtn'), st = document.getElementById('status'), box = document.getElementById('candidatesBox'), q = inp.value.trim();
   if (!q) return;
-  btn.disabled = true;
-  st.textContent = "⏳ Recherche...";
-  box.innerHTML = "";
+  btn.disabled = true; st.textContent = "⏳ Recherche dans le catalogue..."; box.innerHTML = "";
   const r = await fetch('/api/search_catalog', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ query: q }) });
-  lastSearchGroups = await r.json();
-  btn.disabled = false;
+  lastSearchGroups = await r.json(); btn.disabled = false;
   if (lastSearchGroups.length === 0) {
-    st.textContent = "Aucune référence exacte :";
-    box.innerHTML = '<div class="cand-row"><span>' + q + '</span><button class="btn-green" onclick="addDirect()">🔍 Ajouter & Comparer</button></div>';
+    st.textContent = "Aucune référence exacte. Ajoutez-le directement :";
+    box.innerHTML = `<div class="cand-row"><span>${q}</span><button class="btn-green" onclick='addDirect("${q.replace(/"/g, "&quot;")}")'>🔍 Ajouter & Comparer</button></div>`;
     return;
   }
   st.textContent = "✅ Cochez les modèles souhaités :";
   let html = '';
   lastSearchGroups.forEach((grp, gIdx) => {
-    html += '<div class="brand-group"><div class="brand-title">🏷️ Marque : ' + grp.brand + '</div>';
-    grp.items.forEach((it, iIdx) => {
-      html += '<div class="cand-row"><label style="display:flex;align-items:center;gap:10px;cursor:pointer;flex:1;"><input type="checkbox" class="cand-chk" data-g="' + gIdx + '" data-i="' + iIdx + '" style="width:20px;height:20px;"><span><strong>' + it.label + '</strong> <small>(au ' + it.unit + ')</small></span></label></div>';
-    });
-    html += '</div>';
+    html += `<div class="brand-group"><div class="brand-title">🏷️ Marque : ${grp.brand}</div>`;
+    grp.items.forEach((it, iIdx) => { html += `<div class="cand-row"><label style="display:flex;align-items:center;gap:10px;cursor:pointer;flex:1;"><input type="checkbox" class="cand-chk" data-g="${gIdx}" data-i="${iIdx}" style="width:20px;height:20px;"><span><strong>${it.label}</strong> <small style="color:#64748b;">(au ${it.unit})</small></span></label></div>`; });
+    html += `</div>`;
   });
-  html += '<div style="margin-top:12px;text-align:right;"><button id="fetchBtn" class="btn-green" onclick="addSelected()">🔍 Chercher les prix & mémoriser</button></div>';
+  html += `<div style="margin-top:12px;text-align:right;"><button id="fetchBtn" class="btn-green" onclick="addSelected()">🔍 Chercher les prix & mémoriser</button></div>`;
   box.innerHTML = html;
 }
+
 async function addSelected() {
   const chks = document.querySelectorAll('.cand-chk:checked');
   if (chks.length === 0) return alert("Cochez au moins un modèle.");
   const btn = document.getElementById('fetchBtn'), st = document.getElementById('status'), fmt = document.getElementById('fmtSelect').value, selected = [];
-  btn.disabled = true;
-  st.textContent = "⏳ Interrogation des magasins...";
+  btn.disabled = true; st.textContent = "⏳ Interrogation des magasins en cours...";
   chks.forEach(c => selected.push(lastSearchGroups[c.dataset.g].items[c.dataset.i]));
   const r = await fetch('/api/add_selected', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ items: selected, save_fav: true, fmt }) });
-  state = await r.json();
-  document.getElementById('prodInput').value = '';
-  document.getElementById('candidatesBox').innerHTML = '';
-  st.textContent = "✅ Ajouté !";
-  render();
+  state = await r.json(); document.getElementById('prodInput').value = ''; document.getElementById('candidatesBox').innerHTML = ''; st.textContent = "✅ Ajouté et mémorisé !"; render();
 }
-
-async function addDirect() {
-  const label = document.getElementById('prodInput').value.trim();
-  if (!label) return;
+async function addDirect(label) {
   const st = document.getElementById('status'), fmt = document.getElementById('fmtSelect').value;
-  st.textContent = "⏳ Interrogation des magasins...";
+  st.textContent = "⏳ Interrogation des magasins en cours...";
   const r = await fetch('/api/add_selected', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ items: [{ label, direct: true }], save_fav: true, fmt }) });
-  state = await r.json();
-  document.getElementById('prodInput').value = '';
-  document.getElementById('candidatesBox').innerHTML = '';
-  st.textContent = "✅ Ajouté !";
-  render();
+  state = await r.json(); document.getElementById('prodInput').value = ''; document.getElementById('candidatesBox').innerHTML = ''; st.textContent = "✅ Ajouté et mémorisé !"; render();
 }
-
-async function toggleStore(id) {
-  const r = await fetch('/api/toggle_store', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ id }) });
-  state = await r.json();
-  render();
-}
-
+async function toggleStore(id) { const r = await fetch('/api/toggle_store', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ id }) }); state = await r.json(); render(); }
 async function addStore() {
   const name = document.getElementById('newStoreName').value.trim(), country = document.getElementById('newStoreCountry').value, domain = document.getElementById('newStoreDomain').value.trim();
   if (!name) return;
   const r = await fetch('/api/add_store', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ name, country, domain }) });
-  state = await r.json();
-  document.getElementById('newStoreName').value = '';
-  document.getElementById('newStoreDomain').value = '';
-  render();
+  state = await r.json(); document.getElementById('newStoreName').value = ''; document.getElementById('newStoreDomain').value = ''; render();
 }
-
-async function editPrice(prodId, storeId, currentVal) {
-  const val = prompt("Prix au kg / L (€) constaté :", currentVal || "");
-  if (val === null) return;
-  const label = prompt("Précision (ex: Promo 2+1 ou format) :", "Prix relevé");
-  if (label === null) return;
+async function editPrice(prodId, storeId, currentLabel, currentVal) {
+  const val = prompt("Prix au kg / L (€) constaté :", currentVal || ""); if (val === null) return;
+  const label = prompt("Précision (ex: Promo 2+1 ou format exact) :", currentLabel || "Prix relevé"); if (label === null) return;
   const r = await fetch('/api/edit_price', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ prodId, storeId, label, price: val }) });
-  state = await r.json();
-  render();
+  state = await r.json(); render();
 }
-
-async function delProd(prodId) {
-  const r = await fetch('/api/del_product', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ prodId }) });
-  state = await r.json();
-  render();
-}
-
-function toggleCheck(id) {
-  checkedItems[id] = !checkedItems[id];
-  render();
-}
-
+async function delProd(prodId) { const r = await fetch('/api/del_product', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ prodId }) }); state = await r.json(); render(); }
+function toggleCheck(id) { checkedItems[id] = !checkedItems[id]; render(); }
 function render() {
-  document.getElementById('favBox').innerHTML = (state.favorites || []).map((f, i) => {
+  document.getElementById('favBox').innerHTML = (state.favorites || []).map((f, i) => `<span class="fav-pill" onclick="pickFav(${i})">+ ${f.label} <span class="fav-del" onclick="delFav(event, ${i})">×</span></span>`).join('');
+  const activeStores = state.stores.filter(s => s.active);
+  document.getElementById('storeChips').innerHTML = state.stores.map(s => `<span class="store-chip ${s.active ? 'active' : ''}" onclick="toggleStore('${s.id}')">${s.active ? '✓' : '+'} ${s.name} (${s.country})</span>`).join('');
+  document.getElementById('tHead').innerHTML = '<tr><th>Produit sélectionné</th>' + activeStores.map(s => `<th><span class="tag ${s.country.toLowerCase()}">${s.country}</span><br>${s.name}</th>`).join('') + '<th></th></tr>';
+  const byStore = {}; activeStores.forEach(s => byStore[s.id] = []);
+  document.getElementById('tBody').innerHTML = state.products.map(p => {
+    let minUnit = Infinity, bestStoreId = null;
+    activeStores.forEach(s => { const e = p.results[s.id]; if (e && e.exact && e.exact.unit_price > 0 && e.exact.unit_price < minUnit) { minUnit = e.exact.unit_price; bestStoreId = s.id; } });
+    if (bestStoreId) byStore[bestStoreId].push({ p, info: p.results[bestStoreId].exact });
+    const cleanTerm = p.name.replace(/\([^)]*\)/g, '').replace(/[0-9.,]+(g|kg|ml|l|cl)\b/gi, '').trim().split(/\s+/).slice(0, 3).join(' ');
+    const cells = activeStores.map(s => {
+      const e = p.results[s.id], ex = e ? e.exact : null, isBest = (ex && ex.unit_price > 0 && ex.unit_price === minUnit);
+      const searchLink = s.search_url ? `<a class="link-btn" href="${s.search_url}${encodeURIComponent(cleanTerm)}" target="_blank" rel="noopener" onclick="event.stopPropagation()">🔍 Vérifier</a>` : `<a class="link-btn" href="https://google.com{encodeURIComponent(s.name + ' ' + cleanTerm + ' prix')}" target="_blank" rel="noopener" onclick="event.stopPropagation()">🔍 Google</a>`;
+      let c = ex ? `<span class="prod-label">${ex.label}</span>${ex.unit_price > 0 ? `<span class="main-price">${ex.unit_price.toFixed(2)} €/${ex.unit}</span>` : ''}` : `<span style="color:#94a3b8;">-</span>`;
+      return `<td class="${isBest ? 'best' : ''}" style="cursor:pointer;" onclick="editPrice(${p.id}, '${s.id}', '${ex ? ex.label.replace(/'/g, "\\'") : ''}', '${ex ? ex.unit_price : ''}')">${c}${searchLink}</td>`;
+    }).join('');
+    return `<tr><td>${p.name}</td>${cells}<td><button style="background:#dc2626;padding:5px 8px;" onclick="delProd(${p.id})">✕</button></td></tr>`;
+  }).join('');
+  document.getElementById('gsmView').innerHTML = activeStores.filter(s => byStore[s.id].length > 0).map(s => {
+    const rows = byStore[s.id].map(it => `<label class="gsm-item"><input type="checkbox" ${checkedItems[it.p.id] ? 'checked' : ''} onchange="toggleCheck(${it.p.id})"><div class="${checkedItems[it.p.id] ? 'done-txt' : ''}"><strong>${it.p.name}</strong><br><small style="color:#15803d;">${it.info.label} • <strong>${it.info.unit_price.toFixed(2)} €/${it.info.unit}</strong></small></div></label>`).join('');
+    return `<div class="gsm-card"><h3 style="margin:0 0 8px 0;color:#1e3a8a;">🏪 ${s.name} (${s.country})</h3>${rows}</div>`;
+  }).join('') || '<div class="card">Ajoutez des articles en vue PC pour générer votre liste de courses par magasin.</div>';
+}
+loadState();
+
+async function addSelected() {
+  const chks = document.querySelectorAll('.cand-chk:checked');
+  if (chks.length === 0) return alert("Cochez au moins un modèle.");
+  const btn = document.getElementById('fetchBtn'), st = document.getElementById('status'), fmt = document.getElementById('fmtSelect').value, selected = [];
+  btn.disabled = true; st.textContent = "⏳ Interrogation des magasins en cours...";
+  chks.forEach(c => selected.push(lastSearchGroups[c.dataset.g].items[c.dataset.i]));
+  const r = await fetch('/api/add_selected', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ items: selected, save_fav: true, fmt }) });
+  state = await r.json(); document.getElementById('prodInput').value = ''; document.getElementById('candidatesBox').innerHTML = ''; st.textContent = "✅ Ajouté et mémorisé !"; render();
+}
+async function addDirect(label) {
+  const st = document.getElementById('status'), fmt = document.getElementById('fmtSelect').value;
+  st.textContent = "⏳ Interrogation des magasins en cours...";
+  const r = await fetch('/api/add_selected', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ items: [{ label, direct: true }], save_fav: true, fmt }) });
+  state = await r.json(); document.getElementById('prodInput').value = ''; document.getElementById('candidatesBox').innerHTML = ''; st.textContent = "✅ Ajouté et mémorisé !"; render();
+}
+async function toggleStore(id) { const r = await fetch('/api/toggle_store', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ id }) }); state = await r.json(); render(); }
+async function addStore() {
+  const name = document.getElementById('newStoreName').value.trim(), country = document.getElementById('newStoreCountry').value, domain = document.getElementById('newStoreDomain').value.trim();
+  if (!name) return;
+  const r = await fetch('/api/add_store', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ name, country, domain }) });
+  state = await r.json(); document.getElementById('newStoreName').value = ''; document.getElementById('newStoreDomain').value = ''; render();
+}
+async function editPrice(prodId, storeId, currentLabel, currentVal) {
+  const val = prompt("Prix au kg / L (€) constaté :", currentVal || ""); if (val === null) return;
+  const label = prompt("Précision (ex: Promo 2+1 ou format exact) :", currentLabel || "Prix relevé"); if (label === null) return;
+  const r = await fetch('/api/edit_price', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ prodId, storeId, label, price: val }) });
+  state = await r.json(); render();
+}
+async function delProd(prodId) { const r = await fetch('/api/del_product', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ prodId }) }); state = await r.json(); render(); }
+function toggleCheck(id) { checkedItems[id] = !checkedItems[id]; render(); }
+function render() {
+    document.getElementById('favBox').innerHTML = (state.favorites || []).map((f, i) => {
     const sel = selectedFavs.has(i);
     return '<span class="fav-pill" style="' + (sel ? 'background:#1e3a8a;color:white;' : '') + '" onclick="toggleFavSelect(' + i + ')">' + (sel ? '✓' : '+') + ' ' + f.label + ' <span class="fav-del" style="' + (sel ? 'color:#fca5a5;' : '') + '" onclick="delFav(event, ' + i + ')">×</span></span>';
   }).join('') + (selectedFavs.size > 0 ? '<button class="btn-green" style="margin-left:8px;" onclick="launchSelectedFavs()">🚀 Comparer (' + selectedFavs.size + ')</button>' : '');
-
   const activeStores = state.stores.filter(s => s.active);
-  document.getElementById('storeChips').innerHTML = state.stores.map(s => '<span class="store-chip ' + (s.active ? 'active' : '') + '" data-id="' + s.id + '" onclick="toggleStore(this.dataset.id)">' + (s.active ? '✓' : '+') + ' ' + s.name + ' (' + s.country + ')</span>').join('');
-  document.getElementById('tHead').innerHTML = '<tr><th>Produit sélectionné</th>' + activeStores.map(s => '<th><span class="tag ' + s.country.toLowerCase() + '">' + s.country + '</span><br>' + s.name + '</th>').join('') + '<th></th></tr>';
-
-  const byStore = {};
-  activeStores.forEach(s => byStore[s.id] = []);
-
+  document.getElementById('storeChips').innerHTML = state.stores.map(s => `<span class="store-chip ${s.active ? 'active' : ''}" onclick="toggleStore('${s.id}')">${s.active ? '✓' : '+'} ${s.name} (${s.country})</span>`).join('');
+  document.getElementById('tHead').innerHTML = '<tr><th>Produit sélectionné</th>' + activeStores.map(s => `<th><span class="tag ${s.country.toLowerCase()}">${s.country}</span><br>${s.name}</th>`).join('') + '<th></th></tr>';
+  const byStore = {}; activeStores.forEach(s => byStore[s.id] = []);
   document.getElementById('tBody').innerHTML = state.products.map(p => {
     let minUnit = Infinity, bestStoreId = null;
-    activeStores.forEach(s => {
-      const e = p.results[s.id];
-      if (e && e.exact && e.exact.unit_price > 0 && e.exact.unit_price < minUnit) {
-        minUnit = e.exact.unit_price;
-        bestStoreId = s.id;
-      }
-    });
+    activeStores.forEach(s => { const e = p.results[s.id]; if (e && e.exact && e.exact.unit_price > 0 && e.exact.unit_price < minUnit) { minUnit = e.exact.unit_price; bestStoreId = s.id; } });
     if (bestStoreId) byStore[bestStoreId].push({ p, info: p.results[bestStoreId].exact });
-    const cleanTerm = p.name.replace(/\([^)]*\)/g, '').split(/\s+/).slice(0, 3).join(' ');
-
+    const cleanTerm = p.name.replace(/\([^)]*\)/g, '').replace(/[0-9.,]+(g|kg|ml|l|cl)\b/gi, '').trim().split(/\s+/).slice(0, 3).join(' ');
     const cells = activeStores.map(s => {
       const e = p.results[s.id], ex = e ? e.exact : null, isBest = (ex && ex.unit_price > 0 && ex.unit_price === minUnit);
-      const searchLink = '<a class="link-btn" href="https://google.com' + encodeURIComponent(s.name + ' ' + cleanTerm) + '" target="_blank" rel="noopener">🔍 Vérifier</a>';
-      const editBtn = '<button type="button" class="link-btn" style="cursor:pointer;margin-left:4px;" data-pid="' + p.id + '" data-sid="' + s.id + '" data-val="' + (ex ? ex.unit_price : '') + '" onclick="editPrice(Number(this.dataset.pid), this.dataset.sid, this.dataset.val)">✏️</button>';
-      let c = ex ? '<span class="prod-label">' + ex.label + '</span>' + (ex.unit_price > 0 ? '<span class="main-price">' + ex.unit_price.toFixed(2) + ' €/' + ex.unit + '</span>' : '') : '<span style="color:#94a3b8;">-</span>';
-      return '<td class="' + (isBest ? 'best' : '') + '">' + c + '<div style="margin-top:4px;">' + searchLink + editBtn + '</div></td>';
+      const searchLink = `<a class="link-btn" href="https://google.com{encodeURIComponent((s.domain ? 'site:' + s.domain + ' ' : s.name + ' ') + cleanTerm)}" target="_blank" rel="noopener" onclick="event.stopPropagation()">🔍 Vérifier</a>`;
+      let c = ex ? `<span class="prod-label">${ex.label}</span>${ex.unit_price > 0 ? `<span class="main-price">${ex.unit_price.toFixed(2)} €/${ex.unit}</span>` : ''}` : `<span style="color:#94a3b8;">-</span>`;
+      return `<td class="${isBest ? 'best' : ''}" style="cursor:pointer;" onclick="editPrice(${p.id}, '${s.id}', '${ex ? ex.label.replace(/'/g, "\\'") : ''}', '${ex ? ex.unit_price : ''}')">${c}${searchLink}</td>`;
     }).join('');
-    return '<tr><td>' + p.name + '</td>' + cells + '<td><button style="background:#dc2626;padding:5px 8px;" onclick="delProd(' + p.id + ')">✕</button></td></tr>';
+    return `<tr><td>${p.name}</td>${cells}<td><button style="background:#dc2626;padding:5px 8px;" onclick="delProd(${p.id})">✕</button></td></tr>`;
   }).join('');
-
   document.getElementById('gsmView').innerHTML = activeStores.filter(s => byStore[s.id].length > 0).map(s => {
-    const rows = byStore[s.id].map(it => '<label class="gsm-item"><input type="checkbox" ' + (checkedItems[it.p.id] ? 'checked' : '') + ' onchange="toggleCheck(' + it.p.id + ')"><div class="' + (checkedItems[it.p.id] ? 'done-txt' : '') + '"><strong>' + it.p.name + '</strong><br><small style="color:#15803d;">' + it.info.label + ' • <strong>' + it.info.unit_price.toFixed(2) + ' €/' + it.info.unit + '</strong></small></div></label>').join('');
-    return '<div class="gsm-card"><h3 style="margin:0 0 8px 0;color:#1e3a8a;">🏪 ' + s.name + ' (' + s.country + ')</h3>' + rows + '</div>';
+    const rows = byStore[s.id].map(it => `<label class="gsm-item"><input type="checkbox" ${checkedItems[it.p.id] ? 'checked' : ''} onchange="toggleCheck(${it.p.id})"><div class="${checkedItems[it.p.id] ? 'done-txt' : ''}"><strong>${it.p.name}</strong><br><small style="color:#15803d;">${it.info.label} • <strong>${it.info.unit_price.toFixed(2)} €/${it.info.unit}</strong></small></div></label>`).join('');
+    return `<div class="gsm-card"><h3 style="margin:0 0 8px 0;color:#1e3a8a;">🏪 ${s.name} (${s.country})</h3>${rows}</div>`;
   }).join('') || '<div class="card">Ajoutez des articles en vue PC pour générer votre liste de courses par magasin.</div>';
 }
-
 loadState();
 </script></body></html>"""
 
