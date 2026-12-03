@@ -467,6 +467,9 @@ function render() {
     return `<div class="gsm-card"><h3 style="margin:0 0 8px 0;color:#1e3a8a;">🏪 ${s.name} (${s.country})</h3>${rows}</div>`;
   }).join('') || '<div class="card">Ajoutez des articles en vue PC pour générer votre liste de courses par magasin.</div>';
 }
+      const cleanTerm = p.name.replace(/\([^)]*\)/g, '').split(/\s+/).slice(0, 3).join(' ');
+      const searchLink = '<a class="link-btn" href="https://google.com' + encodeURIComponent(s.name + ' ' + cleanTerm) + '" target="_blank" rel="noopener">🔍 Vérifier</a>';
+
 loadState();
 
 async function addSelected() {
