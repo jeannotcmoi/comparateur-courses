@@ -101,7 +101,7 @@ def extract_price_from_web(query, store, factor, unit, fmt="all"):
 
     def query_serper(q_str, strict_store=True):
         conn = http.client.HTTPSConnection("google.serper.dev", timeout=8)
-        payload = json.dumps({"q": q_str, "gl": country_code, "hl": "fr", "num": 8})
+        payload = json.dumps({"q": q_str, "gl": country_code, "hl": "fr", "num": 8, "tbs": "qdr:y"})
         headers = {"X-API-KEY": api_key, "Content-Type": "application/json"}
         conn.request("POST", "/search", payload, headers)
         res = conn.getresponse()
@@ -114,7 +114,7 @@ def extract_price_from_web(query, store, factor, unit, fmt="all"):
             link = (org.get("link") or "").lower()
             snippet = f"{title} {org.get('snippet', '')}"
             snip_low = snippet.lower()
-
+            if re.search(r'\b(2020|2021|2022|2023|2024|2025)\b', snippet): continue
             if is_be and ".fr/" in link: continue
             if (not is_be) and ".be/" in link: continue
             if strict_store and not (any(a in title_low or a in link for a in aliases) or (domain and domain in link)): continue
