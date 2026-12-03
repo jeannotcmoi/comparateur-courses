@@ -75,21 +75,22 @@ def parse_quantity_to_kg_or_l(qty_str, full_name=""):
 def extract_price_from_web(query, store, factor, unit, fmt="all"):
     api_key = os.environ.get("SERPER_API_KEY", "").strip()
     if not api_key: return {"label": "⚠️ Clé SERPER manquante", "unit_price": 0.0, "unit": unit, "is_alt": False}
-    raw_words = re.sub(r'[()-]', ' ', query).split()
-    clean_words = [w for w in raw_words if w.lower() not in {"boni", "everyday", "delhaize", "carrefour", "auchan", "leclerc", "repere", "repère"}]
+    base_name = re.sub(r'\([^)]*\)', '', query).strip()
+    raw_words = re.sub(r'[-]', ' ', base_name).split()
+    clean_words = [w for w in raw_words if w.lower() not in {"boni", "everyday", "delhaize", "carrefour", "auchan", "leclerc", "repere", "repère"} and not re.match(r'^\d+(?:[.,]\d+)?(ml|g|l|kg|cl)?$', w, re.I)]
     short_q = " ".join(clean_words[:4])
-    must_have = [w.lower() for w in clean_words if len(w) >= 4 and not re.match(r'^\d', w) and w.lower() != "bio"][:2]
+    must_have = [w.lower() for w in clean_words if len(w) >= 4 and w.lower() != "bio"][:2]
     brand_kw = (store.get("brand_kw") or store["name"].split()[0]).lower()
     domain = (store.get("domain") or "").lower()
     is_be = (store.get("country") == "BE")
     aliases = [brand_kw.split()[0]] + (["collect"] if "colruyt" in brand_kw else [])
-    fmt_kw = {"bottle": "bouteille", "can": "canette", "pack": "pack", "single": ""}.get(fmt, "")
 
     def query_serper(q_str):
         conn = http.client.HTTPSConnection("google.serper.dev", timeout=8)
-        conn.request("POST", "/search", json.dumps({"q": q_str, "gl": "be" if is_be else "fr", "hl": "fr", "num": 8}), {"X-API-KEY": api_key, "Content-Type": "application/json"})
+        conn.request("POST", "/search", json.dumps({"q": q_str, "gl": "be" if is_be else "fr", "hl": "fr", "num": 10}), {"X-API-KEY": api_key, "Content-Type": "application/json"})
         res = conn.getresponse()
-        if res.status != 200: return None
+        if res.status != 200: return []
+        found_variants = []
         for org in json.loads(res.read().decode("utf-8", "ignore")).get("organic", []):
             title, link = org.get("title", ""), (org.get("link") or "").lower()
             snippet = f"{title} {org.get('snippet', '')}"
@@ -101,25 +102,40 @@ def extract_price_from_web(query, store, factor, unit, fmt="all"):
 
             wf, wu, cond = parse_quantity_to_kg_or_l("", snippet)
             if wu == "pièce": wf, wu, cond = parse_quantity_to_kg_or_l("", query)
-            is_can, is_pack = ("cl" in cond.lower() or "ml" in cond.lower()), ("×" in cond or "pack" in snippet.lower())
-            is_alt = (fmt == "bottle" and is_can) or (fmt == "single" and is_pack)
-            if (fmt == "can" and not is_can) or (fmt == "pack" and not is_pack): continue
-            tag = "🔥 Promo autre format • " if is_alt else ""
 
             um = re.search(r'(\d+[.,]\d{2})\s?€\s?/\s?(kg|l|litre)', snippet, re.I)
             if um:
                 v = float(um.group(1).replace(",", "."))
-                if 0.15 <= v <= 150.0: return {"label": f"{tag}{cond}", "unit_price": v, "unit": "L" if um.group(2).lower().startswith("l") else "kg", "is_alt": is_alt}
+                u_det = "L" if um.group(2).lower().startswith("l") else "kg"
+                if 0.15 <= v <= 150.0:
+                    found_variants.append({"cond": cond, "unit_price": v, "unit": u_det})
+                    continue
+
             pm = re.search(r'(\d+[.,]\d{2})\s?(?:€|eur|euros)', snippet, re.I)
             if pm:
                 v = float(pm.group(1).replace(",", "."))
                 uf, uu = (wf, wu) if wu != "pièce" else (factor, unit)
-                if ("×" in cond and v < 2.50) or (uf <= 0.5 and v > 12.0): continue
-                if 0.25 <= v <= 45.0: return {"label": f"{tag}{cond} ({v:.2f} €)", "unit_price": round(v / uf, 2), "unit": uu, "is_alt": is_alt}
-        return None
+                if ("×" in cond and v < 2.50) or (uf <= 0.5 and v > 15.0): continue
+                if 0.25 <= v <= 45.0:
+                    found_variants.append({"cond": f"{cond} ({v:.2f} €)", "unit_price": round(v / uf, 2), "unit": uu})
+        return found_variants
 
     try:
-        return query_serper(f"site:{domain} {short_q} {fmt_kw}" if domain else f"{brand_kw} {short_q} {fmt_kw} prix") or query_serper(f"{brand_kw} {short_q} {fmt_kw} prix")
+        variants = query_serper(f"site:{domain} {short_q}" if domain else f"{brand_kw} {short_q} prix")
+        if not variants:
+            variants = query_serper(f"{brand_kw} {short_q} prix")
+        if not variants:
+            return None
+        variants.sort(key=lambda x: x["unit_price"])
+        best = variants[0]
+        others = []
+        seen_cond = {best["cond"]}
+        for v in variants[1:]:
+            if v["cond"] not in seen_cond and len(others) < 2:
+                seen_cond.add(v["cond"])
+                others.append(f"{v['cond']} → {v['unit_price']:.2f} €/{v['unit']}")
+        extra_txt = ("<br><span style='color:#64748b;font-size:0.68rem'>Autres : " + " | ".join(others) + "</span>") if others else ""
+        return {"label": best["cond"] + extra_txt, "unit_price": best["unit_price"], "unit": best["unit"], "is_alt": False}
     except Exception:
         return None
 
@@ -256,7 +272,8 @@ function render(){
     const term = p.name.split('(')[0].trim().split(' ').slice(0, 3).join(' ');
     const cells=act.map(s=>{
       const e=p.results[s.id],ex=e?e.exact:null,isB=(ex&&ex.unit_price>0&&ex.unit_price===minU);
-      const link = '<a class="link-btn" href="https://google.com' + encodeURIComponent(s.name + ' ' + term) + '" target="_blank" rel="noopener">🔍 Vérifier</a>';
+      const baseUrl = s.search_url || ('https://google.com' + encodeURIComponent(s.name + ' '));
+      const link = '<a class="link-btn" href="' + baseUrl + encodeURIComponent(term) + '" target="_blank" rel="noopener">🔍 Vérifier</a>';
       const edit='<button type="button" class="link-btn" style="margin-left:4px" data-pid="'+p.id+'" data-sid="'+s.id+'" data-val="'+(ex?ex.unit_price:'')+'" onclick="editPrice(Number(this.dataset.pid),this.dataset.sid,this.dataset.val)">✏️</button>';
       const c=ex?'<span class="prod-label">'+ex.label+'</span>'+(ex.unit_price>0?'<span class="main-price">'+ex.unit_price.toFixed(2)+' €/'+ex.unit+'</span>':''):'<span style="color:#94a3b8">-</span>';
       return '<td class="'+(isB?'best':'')+'">'+c+'<div>'+link+edit+'</div></td>';
