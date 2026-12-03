@@ -30,18 +30,82 @@ def save_data(data):
     with open(DATA_FILE, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, indent=2)
 
-def parse_quantity_to_kg_or_l(qty_str):
-    if not qty_str: return 1.0, "pièce"
-    m = re.search(r'(\d+(?:[.,]\d+)?)\s*(kg|g|gr|l|ml|cl)\b', str(qty_str), re.IGNORECASE)
-    if not m: return 1.0, "pièce"
+def parse_quantity_to_kg_or_l(qty_str, full_name=""):
+    combined = f"{qty_str} {full_name}"
+    m = re.search(r'(\d+(?:[.,]\d+)?)\s*(kg|g|gr|l|ml|cl)\b', combined, re.IGNORECASE)
+    if not m:
+        return 1.0, "pièce"
     val = float(m.group(1).replace(",", "."))
     u = m.group(2).lower()
-    if u in ["g", "gr"] and val > 0: return val / 1000.0, "kg"
-    if u == "kg" and val > 0: return val, "kg"
-    if u == "ml" and val > 0: return val / 1000.0, "L"
-    if u == "cl" and val > 0: return val / 100.0, "L"
-    if u == "l" and val > 0: return val, "L"
+    if u in ["g", "gr"] and val > 0:
+        return val / 1000.0, "kg"
+    if u == "kg" and val > 0:
+        return val, "kg"
+    if u == "ml" and val > 0:
+        return val / 1000.0, "L"
+    if u == "cl" and val > 0:
+        return val / 100.0, "L"
+    if u == "l" and val > 0:
+        return val, "L"
     return 1.0, "pièce"
+
+def extract_price_from_web(query, store, factor, unit, code=""):
+    import http.client
+    api_key = os.environ.get("SERPER_API_KEY", "").strip()
+    if not api_key:
+        return {"label": "⚠️ Clé SERPER manquante", "unit_price": 0.0, "unit": unit}
+
+    raw_words = re.sub(r'[()]', ' ', query).split()
+    short_q = " ".join([w for w in raw_words if not re.match(r'^\d+(?:[.,]\d+)?(ml|g|l|kg|cl)?$', w, re.I)][:3])
+    brand_kw = (store.get("brand_kw") or store["name"].split()[0]).lower()
+    domain = (store.get("domain") or "").lower()
+    country_code = "be" if store.get("country") == "BE" else "fr"
+
+    aliases = [brand_kw.split()[0]]
+    if "colruyt" in brand_kw: aliases.append("collect")
+    if "leclerc" in brand_kw: aliases.append("leclerc")
+
+    try:
+        conn = http.client.HTTPSConnection("google.serper.dev", timeout=8)
+        q = f"{brand_kw} {short_q} prix"
+        payload = json.dumps({"q": q, "gl": country_code, "hl": "fr", "num": 8})
+        headers = {"X-API-KEY": api_key, "Content-Type": "application/json"}
+        conn.request("POST", "/search", payload, headers)
+        res = conn.getresponse()
+        raw_text = res.read().decode("utf-8", errors="ignore")
+        if res.status != 200:
+            return {"label": f"HTTP {res.status}", "unit_price": 0.0, "unit": unit}
+        data = json.loads(raw_text)
+
+        for org in data.get("organic", []):
+            title = org.get("title", "")
+            link = (org.get("link") or "").lower()
+            snippet = f"{title} {org.get('snippet', '')}"
+            # Vérifier que le résultat appartient bien à l'enseigne demandée
+            if not (any(a in title.lower() or a in link for a in aliases) or (domain and domain in link)):
+                continue
+
+            # 1. Priorité au prix au kg / L directement affiché sur le site du magasin
+            um = re.search(r'(\d+[.,]\d{2})\s?€\s?/\s?(kg|l|litre)', snippet, re.IGNORECASE)
+            if um:
+                val = float(um.group(1).replace(",", "."))
+                if 0.15 <= val <= 200.0:
+                    return {"label": f"{title[:26]}...", "unit_price": val, "unit": unit}
+
+            # 2. Sinon prix paquet divisé par le poids/volume détecté
+            pm = re.search(r'(\d+[.,]\d{2})\s?(?:€|eur|euros)', snippet, re.IGNORECASE)
+            if pm:
+                val = float(pm.group(1).replace(",", "."))
+                if 0.25 <= val <= 80.0:
+                    # Détecter si le snippet mentionne un poids/volume spécifique (ex: 250g, 1.5L)
+                    local_factor, local_unit = parse_quantity_to_kg_or_l("", snippet)
+                    used_factor = local_factor if local_unit == unit else factor
+                    u_price = round(val / used_factor, 2) if used_factor > 0 else val
+                    return {"label": f"{title[:24]} ({val:.2f} €)", "unit_price": u_price, "unit": unit}
+    except Exception as e:
+        return {"label": f"Err: {str(e)[:18]}", "unit_price": 0.0, "unit": unit}
+
+    return None
 
 def clean_query_words(label):
     # Supprime les parenthèses et les mots répétés (ex: "Coca-Cola Coca-Cola Original (1 L)" -> "Coca-Cola Original 1 L")
@@ -52,45 +116,6 @@ def clean_query_words(label):
         if not dedup or w.lower() != dedup[-1].lower():
             dedup.append(w)
     return " ".join(dedup[:6])
-
-def extract_price_from_web(query, store, factor, unit, code=""):
-    import http.client
-    api_key = os.environ.get("SERPER_API_KEY", "").strip()
-    if not api_key:
-        return {"label": "⚠️ Clé SERPER manquante", "unit_price": 0.0, "unit": unit}
-
-    raw_words = re.sub(r'[()]', ' ', query).split()
-    short_q = " ".join([w for w in raw_words if not re.match(r'^\d+(ml|g|l|kg|cl)$', w, re.I)][:3])
-    brand_kw = (store.get("brand_kw") or store["name"].split()[0]).lower()
-    country_code = "be" if store.get("country") == "BE" else "fr"
-
-    try:
-        conn = http.client.HTTPSConnection("google.serper.dev", timeout=8)
-        payload = json.dumps({"q": f"{brand_kw} {short_q} prix", "gl": country_code, "hl": "fr", "num": 8})
-        headers = {"X-API-KEY": api_key, "Content-Type": "application/json"}
-        conn.request("POST", "/search", payload, headers)
-        res = conn.getresponse()
-        raw_text = res.read().decode("utf-8", errors="ignore")
-        if res.status != 200:
-            return {"label": f"HTTP {res.status}: {raw_text[:18]}", "unit_price": 0.0, "unit": unit}
-        data = json.loads(raw_text)
-        for org in data.get("organic", []):
-            snippet = f"{org.get('title', '')} {org.get('snippet', '')}"
-            um = re.search(r'(\d+[.,]\d{2})\s?€\s?/\s?(kg|l|litre)', snippet, re.IGNORECASE)
-            if um:
-                val = float(um.group(1).replace(",", "."))
-                if 0.15 <= val <= 300.0:
-                    return {"label": f"{brand_kw.title()} ({val:.2f} €/{unit})", "unit_price": val, "unit": unit}
-            pm = re.search(r'(\d+[.,]\d{2})\s?(?:€|eur|euros)', snippet, re.IGNORECASE)
-            if pm:
-                val = float(pm.group(1).replace(",", "."))
-                if 0.25 <= val <= 120.0:
-                    u_price = round(val / factor, 2) if factor > 0 else val
-                    return {"label": f"{brand_kw.title()} ({val:.2f} €)", "unit_price": u_price, "unit": unit}
-    except Exception as e:
-        return {"label": f"Err: {str(e)[:20]}", "unit_price": 0.0, "unit": unit}
-
-    return {"label": f"Rien ({short_q})", "unit_price": 0.0, "unit": unit}
 
 def search_catalog_and_web(query, stores):
     q = urllib.parse.quote(query)
