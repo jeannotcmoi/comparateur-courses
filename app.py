@@ -101,7 +101,7 @@ def extract_price_from_web(query, store, factor, unit, fmt="all"):
 
     def query_serper(q_str, strict_store=True):
         conn = http.client.HTTPSConnection("google.serper.dev", timeout=8)
-        payload = json.dumps({"q": q_str, "gl": country_code, "hl": "fr", "num": 8})
+        payload = json.dumps({"q": q_str, "gl": country_code, "hl": "fr", "num": 8, "tbs": "qdr:y"})
         headers = {"X-API-KEY": api_key, "Content-Type": "application/json"}
         conn.request("POST", "/search", payload, headers)
         res = conn.getresponse()
@@ -114,7 +114,6 @@ def extract_price_from_web(query, store, factor, unit, fmt="all"):
             link = (org.get("link") or "").lower()
             snippet = f"{title} {org.get('snippet', '')}"
             snip_low = snippet.lower()
-            if re.search(r'\b(2020|2021|2022|2023)\b', snippet): continue
             if re.search(r'\b(2020|2021|2022|2023|2024|2025)\b', snippet): continue
             if is_be and ".fr/" in link: continue
             if (not is_be) and ".be/" in link: continue
@@ -157,22 +156,23 @@ def extract_price_from_web(query, store, factor, unit, fmt="all"):
         return None
 
     try:
-        q_target = f"site:{domain} {short_q} {fmt_kw}" if domain else f"{brand_kw} {short_q} {fmt_kw} prix"
-        found = query_serper(q_target, strict_store=True)
-        if found:
-            return found
-        return query_serper(f"{brand_kw} {short_q} {fmt_kw} prix", strict_store=True)
+        found = query_serper(f"{brand_kw} {short_q} {fmt_kw} prix", strict_store=True)
+        if found: return found
+        ref_dom = "delhaize.be" if is_be else "carrefour.fr"
+        found_ref = query_serper(f"{short_q} {fmt_kw} {ref_dom} prix", strict_store=False)
+        if found_ref: return found_ref
+        return query_serper(f"{short_q} {fmt_kw} prix {'belgique' if is_be else 'france'}", strict_store=False)
     except Exception as e:
         return {"label": f"Err: {str(e)[:18]}", "unit_price": 0.0, "unit": unit, "is_alt": False}
 
 def filter_row_results(results):
-    normal_prices = sorted([v["exact"]["unit_price"] for v in results.values() if v["exact"]["unit_price"] > 0 and not v["exact"].get("is_alt")])
-    if len(normal_prices) >= 2:
-        med = normal_prices[len(normal_prices) // 2]
+    normal_prices = [v["exact"]["unit_price"] for v in results.values() if v["exact"]["unit_price"] > 0 and not v["exact"].get("is_alt")]
+    if normal_prices:
+        min_normal = min(normal_prices)
         results = {
             k: v for k, v in results.items()
-            if (not v["exact"].get("is_alt") and med * 0.55 <= v["exact"]["unit_price"] <= med * 2.2)
-            or (v["exact"].get("is_alt") and med * 0.55 <= v["exact"]["unit_price"] < normal_prices[0])
+            if (not v["exact"].get("is_alt") and v["exact"]["unit_price"] <= min_normal * 2.5)
+            or (v["exact"].get("is_alt") and v["exact"]["unit_price"] < min_normal)
         }
     return results
 
@@ -515,7 +515,7 @@ function render() {
     const cleanTerm = p.name.replace(/\([^)]*\)/g, '').replace(/[0-9.,]+(g|kg|ml|l|cl)\b/gi, '').trim().split(/\s+/).slice(0, 3).join(' ');
     const cells = activeStores.map(s => {
       const e = p.results[s.id], ex = e ? e.exact : null, isBest = (ex && ex.unit_price > 0 && ex.unit_price === minUnit);
-      const searchLink = `<a class="link-btn" href="https://google.com{encodeURIComponent((s.domain ? 'site:' + s.domain + ' ' : s.name + ' ') + cleanTerm)}" target="_blank" rel="noopener" onclick="event.stopPropagation()">🔍 Vérifier</a>`;
+      const searchLink = s.search_url ? `<a class="link-btn" href="${s.search_url}${encodeURIComponent(cleanTerm)}" target="_blank" rel="noopener" onclick="event.stopPropagation()">🔍 Vérifier</a>` : `<a class="link-btn" href="https://google.com{encodeURIComponent(s.name + ' ' + cleanTerm + ' prix')}" target="_blank" rel="noopener" onclick="event.stopPropagation()">🔍 Google</a>`;
       let c = ex ? `<span class="prod-label">${ex.label}</span>${ex.unit_price > 0 ? `<span class="main-price">${ex.unit_price.toFixed(2)} €/${ex.unit}</span>` : ''}` : `<span style="color:#94a3b8;">-</span>`;
       return `<td class="${isBest ? 'best' : ''}" style="cursor:pointer;" onclick="editPrice(${p.id}, '${s.id}', '${ex ? ex.label.replace(/'/g, "\\'") : ''}', '${ex ? ex.unit_price : ''}')">${c}${searchLink}</td>`;
     }).join('');
