@@ -110,15 +110,54 @@ th{background:#f8fafc}.best{background:#dcfce7;font-weight:700}.main-price{displ
 
 <script>
 let state={stores:[],products:[],favorites:[]},isGsm=false,checkedItems={};
-async function loadState(){const r=await fetch('/api/data');state=await r.json();render();}
-function toggleMode(){isGsm=!isGsm;document.getElementById('pcView').style.display=isGsm?'none':'block';document.getElementById('gsmView').style.display=isGsm?'block':'none';document.getElementById('modeBtn').textContent=isGsm?'💻 Vue Tableau (PC)':'📱 Vue Magasin (GSM)';render();}
-function exportBackup(){const b=new Blob([JSON.stringify(state,null,2)],{type:'application/json'});const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='mes_courses_befr.json';a.click();}
-async function importBackup(e){const f=e.target.files[0];if(!f)return;const r=await fetch('/api/import_data',{method:'POST',headers:{'Content-Type':'application/json'},body:await f.text()});state=await r.json();render();}
-async function addFav(i){const item=state.favorites[i];const r=await fetch('/api/add_product',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({label:item.label,factor:item.factor,unit:item.unit})});state=await r.json();render();}
-async function addDirect(){const l=document.getElementById('prodInput').value.trim();if(!l)return;const r=await fetch('/api/add_product',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({label:l,direct:true,save_fav:true})});state=await r.json();document.getElementById('prodInput').value='';render();}
-async function delFav(e,i){e.stopPropagation();const r=await fetch('/api/del_fav',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({idx:i})});state=await r.json();render();}
-async function delProd(id){const r=await fetch('/api/del_prod',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id})});state=await r.json();render();}
-async function toggleStore(id){const r=await fetch('/api/toggle_store',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id})});state=await r.json();render();}
+async function loadState(){
+  const r=await fetch('/api/data');
+  state=await r.json();
+  render();
+}
+function toggleMode(){
+  isGsm=!isGsm;
+  document.getElementById('pcView').style.display=isGsm?'none':'block';
+  document.getElementById('gsmView').style.display=isGsm?'block':'none';
+  document.getElementById('modeBtn').textContent=isGsm?'💻 Vue Tableau (PC)':'📱 Vue Magasin (GSM)';
+  render();
+}
+function exportBackup(){
+  const b=new Blob([JSON.stringify(state,null,2)],{type:'application/json'});
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(b);
+  a.download='mes_courses_befr.json';
+  a.click();
+}
+async function importBackup(e){
+  const f=e.target.files[0];if(!f)return;
+  const r=await fetch('/api/import_data',{method:'POST',headers:{'Content-Type':'application/json'},body:await f.text()});
+  state=await r.json();render();
+}
+async function addFav(i){
+  const item=state.favorites[i];
+  const r=await fetch('/api/add_product',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({label:item.label,factor:item.factor,unit:item.unit})});
+  state=await r.json();render();
+}
+async function addDirect(){
+  const l=document.getElementById('prodInput').value.trim();if(!l)return;
+  const r=await fetch('/api/add_product',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({label:l,direct:true,save_fav:true})});
+  state=await r.json();document.getElementById('prodInput').value='';render();
+}
+async function delFav(e,i){
+  e.stopPropagation();
+  const r=await fetch('/api/del_fav',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({idx:i})});
+  state=await r.json();render();
+}
+async function delProd(id){
+  const r=await fetch('/api/del_prod',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id})});
+  state=await r.json();render();
+}
+async function toggleStore(id){
+  const r=await fetch('/api/toggle_store',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id})});
+  state=await r.json();render();
+}
+
 async function editPrice(pid,sid,storeName,prodName){
   const raw=prompt(storeName + ' - ' + prodName + ' : Entrez le prix paye (ex: 2.49) ou prix + format (ex: 4.80 6x33cl)');
   if(raw===null||!raw.trim())return;
