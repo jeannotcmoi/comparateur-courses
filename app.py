@@ -76,70 +76,50 @@ def parse_quantity_to_kg_or_l(qty_str, full_name=""):
     return 1.0, "pièce", "Vendu à l'unité"
 
 def extract_price_from_web(query, store, factor, unit, fmt="all"):
-    tavily_key = os.environ.get("TAVILY_API_KEY", "").strip()
     base_name = re.sub(r'\([^)]*\)', '', query).strip()
-    clean_words = [w for w in re.sub(r'[-]', ' ', base_name).split() if w.lower() not in {"boni", "everyday", "delhaize", "carrefour", "auchan", "leclerc", "repere", "repère"} and not re.match(r'^\d+(?:[.,]\d+)?(ml|g|l|kg|cl)?$', w, re.I)]
-    short_q = " ".join(clean_words[:4])
-    must_have = [w.lower() for w in clean_words if len(w) >= 4 and w.lower() != "bio"][:2]
-    brand_kw = (store.get("brand_kw") or store["name"].split()[0]).lower()
-    domain = (store.get("domain") or "").lower()
-    is_be = (store.get("country") == "BE")
-    aliases = [brand_kw.split()[0]] + (["collect"] if "colruyt" in brand_kw else [])
+    clean_words = [w for w in re.sub(r'[-]', ' ', base_name).split() if len(w) >= 3 and not re.match(r'^\d+(?:[.,]\d+)?(ml|g|l|kg|cl)?$', w, re.I)]
+    search_term = " ".join(clean_words[:3])
+    brand_kw = (store.get("brand_kw") or store["name"].split()[0]).lower().split()[0]
+    if "leclerc" in brand_kw: brand_kw = "leclerc"
+    if "bio-planet" in brand_kw or "bioplanet" in brand_kw: brand_kw = "bio-planet"
+    country_code = "BE" if store.get("country") == "BE" else "FR"
 
     try:
-        q_str = f"{brand_kw} {short_q} prix"
-        organic_list = []
-        if tavily_key:
-            r = requests.post("https://tavily.com", json={"api_key": tavily_key, "query": q_str, "search_depth": "basic", "max_results": 8}, timeout=10)
-            if r.status_code == 200:
-                organic_list = [{"title": x.get("title", ""), "link": x.get("url", ""), "snippet": x.get("content", "")[:1500]} for x in r.json().get("results", [])]
-            else:
-                return {"label": f"⚠️ Tavily {r.status_code}", "unit_price": 0.0, "unit": unit, "is_alt": False}
-
-        else:
-            headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Firefox/128.0"}
-            r = requests.post("https://duckduckgo.com", data={"q": q_str, "kl": "be-fr" if is_be else "fr-fr"}, headers=headers, timeout=8)
-            if r.status_code == 200:
-                blocks = re.findall(r'<a class="result__a" href="([^"]+)"[^>]*>(.*?)</a>.*?<a class="result__snippet"[^>]*>(.*?)</a>', r.text, re.S)
-                for href, t_html, s_html in blocks[:10]:
-                    clean_link = urllib.parse.unquote(href.split("uddg=")[-1].split("&")[0]) if "uddg=" in href else href
-                    organic_list.append({
-                        "title": re.sub(r'<[^>]+>', '', t_html),
-                        "link": clean_link.lower(),
-                        "snippet": re.sub(r'<[^>]+>', '', s_html)
-                    })
-
+        headers = {"User-Agent": "ComparateurCoursesBEFR/1.0"}
+        off_url = f"https://openfoodfacts.org{urllib.parse.quote(search_term)}&search_simple=1&action=process&json=1&page_size=10"
+        r_off = requests.get(off_url, headers=headers, timeout=8)
+        if r_off.status_code != 200:
+            return None
+        products = r_off.json().get("products", [])
         variants = []
-        for org in organic_list:
-            title, link = org.get("title", ""), (org.get("link") or "").lower()
-            snippet = f"{title} {org.get('snippet', '')}"
-            if (is_be and ".fr/" in link) or (not is_be and ".be/" in link):
+
+        for prod in products[:8]:
+            code = prod.get("code", "")
+            if not code:
                 continue
-            if not (any(a in snippet.lower() or a in link for a in aliases) or (domain and domain in link)):
-                continue
-            if must_have and not any(mw in snippet.lower() for mw in must_have):
-                continue
-            
-            wf, wu, cond = parse_quantity_to_kg_or_l("", snippet)
+            p_name = prod.get("product_name_fr") or prod.get("product_name") or search_term
+            qty_str = prod.get("quantity") or ""
+            wf, wu, cond = parse_quantity_to_kg_or_l(qty_str, f"{p_name} {qty_str}")
             if wu == "pièce":
-                wf, wu, cond = parse_quantity_to_kg_or_l("", query)
+                wf, wu, cond = factor, unit, parse_quantity_to_kg_or_l("", query)[2]
 
-            um = re.search(r'(\d+[.,]\d{2})\s?€\s?/\s?(kg|l|litre)', snippet, re.I)
-            if um:
-                v = float(um.group(1).replace(",", "."))
-                u_det = "L" if um.group(2).lower().startswith("l") else "kg"
-                if 0.15 <= v <= 150.0:
-                    variants.append({"cond": cond, "unit_price": v, "unit": u_det})
+            pr_url = f"https://openfoodfacts.org{code}&location_osm_address_country_code={country_code}&order_by=-date&size=15"
+            r_pr = requests.get(pr_url, headers=headers, timeout=8)
+            if r_pr.status_code != 200:
+                continue
+            for item in r_pr.json().get("items", []):
+                loc = item.get("location") or {}
+                osm_name = (loc.get("osm_name") or "").lower()
+                if brand_kw not in osm_name:
                     continue
-
-            pm = re.search(r'(\d+[.,]\d{2})\s?(?:€|eur|euros)', snippet, re.I)
-            if pm:
-                v = float(pm.group(1).replace(",", "."))
-                uf, uu = (wf, wu) if wu != "pièce" else (factor, unit)
-                if ("×" in cond and v < 2.50) or (uf <= 0.5 and v > 15.0):
+                price_val = item.get("price")
+                if not price_val or float(price_val) <= 0.15:
                     continue
-                if 0.25 <= v <= 45.0:
-                    variants.append({"cond": f"{cond} ({v:.2f} €)", "unit_price": round(v / uf, 2), "unit": uu})
+                v = float(price_val)
+                u_price = round(v / wf, 2)
+                if 0.15 <= u_price <= 150.0:
+                    variants.append({"cond": f"{cond} ({v:.2f} €)", "unit_price": u_price, "unit": wu, "date": item.get("date", "")})
+                    break
 
         if not variants:
             return None
@@ -154,7 +134,6 @@ def extract_price_from_web(query, store, factor, unit, fmt="all"):
         return {"label": best["cond"] + extra, "unit_price": best["unit_price"], "unit": best["unit"], "is_alt": False}
     except Exception:
         return None
-
 
 def filter_row_results(results):
     norms = sorted([v["exact"]["unit_price"] for v in results.values() if v["exact"]["unit_price"] > 0 and not v["exact"].get("is_alt")])
