@@ -143,24 +143,23 @@ def filter_row_results(results):
     return results
 
 def fetch_all_stores_parallel(label, stores, factor, unit, fmt="all"):
-    t_key = os.environ.get("TAVILY_API_KEY", "").strip()
-    if not t_key:
-        return {"colruyt_cuesmes": {"exact": {"label": "⚠️ Clé TAVILY manquante", "unit_price": 0.01, "unit": unit}, "promo": None}}
+    s_key = os.environ.get("SERPER_API_KEY", "").strip()
+    if not s_key:
+        return {"colruyt_cuesmes": {"exact": {"label": "⚠️ Clé SERPER manquante", "unit_price": 0.01, "unit": unit}, "promo": None}}
     short_q = " ".join([w for w in re.sub(r'\([^)]*\)', '', label).split() if len(w) >= 3][:3])
     results = {}
     for s in [st for st in stores if st["active"]]:
         bkw = (s.get("brand_kw") or s["name"].split()[0]).lower().split()[0]
         try:
-            r = requests.post("https://tavily.com", json={"api_key": t_key, "query": f"{bkw} {short_q} prix euro {'Belgique' if s['country']=='BE' else 'France'}", "max_results": 5}, timeout=6)
+            r = requests.post("https://serper.dev", headers={"X-API-KEY": s_key, "Content-Type": "application/json"}, json={"q": f"{bkw} {short_q} prix", "gl": "be" if s["country"] == "BE" else "fr", "hl": "fr", "num": 8}, timeout=6)
             variants = []
-            for res in (r.json().get("results", []) if r.status_code == 200 else []):
-                txt = f"{res.get('title','')} {res.get('content','')}"
-                if (s["country"] == "BE" and ".fr/" in res.get("url", "")) or (s["country"] == "FR" and ".be/" in res.get("url", "")): continue
+            for res in (r.json().get("organic", []) if r.status_code == 200 else []):
+                txt = f"{res.get('title','')} {res.get('snippet','')}"
+                if (s["country"] == "BE" and ".fr/" in res.get("link", "")) or (s["country"] == "FR" and ".be/" in res.get("link", "")): continue
                 wf, wu, cond = parse_quantity_to_kg_or_l("", txt)
                 if wu == "pièce": wf, wu, cond = factor, unit, parse_quantity_to_kg_or_l("", label)[2]
                 for m in re.findall(r'(?:€\s?|eur\s?)(\d+[.,]\d{2})|(\d+[.,]\d{2})\s?(?:€|eur)', txt, re.I):
-                    raw_num = m[0] or m[1]
-                    v = float(raw_num.replace(",", "."))
+                    v = float((m[0] or m[1]).replace(",", "."))
                     if 0.30 <= v <= 45.0 and not (wf <= 0.5 and v > 15.0):
                         variants.append({"cond": f"{cond} ({v:.2f} €)", "unit_price": round(v / wf, 2), "unit": wu})
             if variants:
@@ -171,9 +170,6 @@ def fetch_all_stores_parallel(label, stores, factor, unit, fmt="all"):
                 results[s["id"]] = {"exact": {"label": best["cond"] + extra, "unit_price": best["unit_price"], "unit": best["unit"]}, "promo": None}
         except Exception:
             pass
-        if not results:
-            results["colruyt_cuesmes"] = {"exact": {"label": "⚠️ 0 prix lu sur Tavily", "unit_price": 0.01, "unit": unit}, "promo": None}
-
     return filter_row_results(results)
 
 HTML_PAGE = """<!DOCTYPE html>
