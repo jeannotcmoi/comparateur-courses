@@ -154,14 +154,13 @@ def fetch_all_stores_parallel(label, stores, factor, unit, fmt):
         url = f"https://openfoodfacts.org{urllib.parse.quote(search_term)}&order_by=-date&size=100"
         r = requests.get(url, headers=headers, timeout=15)
         if r.status_code != 200:
-            results["colruyt_cuesmes"] = {"exact": {"label": f"⚠️ HTTP {r.status_code}", "unit_price": 0.0, "unit": unit, "is_alt": False}, "promo": None}
+            results["colruyt_cuesmes"] = {"exact": {"label": f"⚠️ HTTP {r.status_code}", "unit_price": 0.01, "unit": unit, "is_alt": False}, "promo": None}
             return results
         items = r.json().get("items", [])
         if not items:
-            results["colruyt_cuesmes"] = {"exact": {"label": f"⚠️ 0 reçu ({search_term})", "unit_price": 0.0, "unit": unit, "is_alt": False}, "promo": None}
+            results["colruyt_cuesmes"] = {"exact": {"label": f"⚠️ 0 reçu ({search_term})", "unit_price": 0.01, "unit": unit, "is_alt": False}, "promo": None}
             return results
 
-        matched = 0
         for item in items:
             prod = item.get("product") or {}
             p_name = item.get("product_name") or prod.get("product_name") or search_term
@@ -189,7 +188,6 @@ def fetch_all_stores_parallel(label, stores, factor, unit, fmt):
                 bkw = (s.get("brand_kw") or s["name"].split()[0]).lower().split()[0]
                 if bkw in osm or ("leclerc" in bkw and "leclerc" in osm) or ("bio-planet" in bkw and "bio" in osm):
                     by_store[s["id"]].append({"cond": f"{cond} ({v:.2f} €)", "unit_price": up, "unit": wu})
-                    matched += 1
 
         for sid, variants in by_store.items():
             if not variants:
@@ -206,12 +204,10 @@ def fetch_all_stores_parallel(label, stores, factor, unit, fmt):
 
         if not results:
             sample = ", ".join(list({((i.get("location") or {}).get("osm_name") or "?") for i in items[:5]}))
-            results["colruyt_cuesmes"] = {"exact": {"label": f"⚠️ {len(items)} prix ({sample[:35]})", "unit_price": 0.0, "unit": unit, "is_alt": False}, "promo": None}
+            results["colruyt_cuesmes"] = {"exact": {"label": f"⚠️ {len(items)} prix ({sample[:35]})", "unit_price": 0.01, "unit": unit, "is_alt": False}, "promo": None}
     except Exception as e:
-        results["colruyt_cuesmes"] = {"exact": {"label": f"⚠️ Err: {str(e)[:25]}", "unit_price": 0.0, "unit": unit, "is_alt": False}, "promo": None}
+        results["colruyt_cuesmes"] = {"exact": {"label": f"⚠️ Err: {str(e)[:25]}", "unit_price": 0.01, "unit": unit, "is_alt": False}, "promo": None}
     return filter_row_results(results)
-
-
 
 HTML_PAGE = """<!DOCTYPE html>
 <html lang="fr"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
