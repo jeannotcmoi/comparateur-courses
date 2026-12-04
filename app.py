@@ -5,15 +5,16 @@ app = Flask(__name__)
 DATA_FILE = "courses_befr_autonome.json"
 
 DEFAULT_STORES = [
-    {"id": "colruyt_cuesmes", "name": "Colruyt Cuesmes", "country": "BE", "search_url": "https://collectandgo.be", "active": True},
+    DEFAULT_STORES = [
+    {"id": "colruyt_cuesmes", "name": "Colruyt Cuesmes", "country": "BE", "search_url": "https://google.com+", "active": True},
     {"id": "delhaize_frameries", "name": "Delhaize Frameries", "country": "BE", "search_url": "https://delhaize.be", "active": True},
-    {"id": "bioplanet_mons", "name": "Bio-Planet Mons", "country": "BE", "search_url": "https://bioplanet.be", "active": True},
+    {"id": "bioplanet_mons", "name": "Bio-Planet Mons", "country": "BE", "search_url": "https://google.com+", "active": True},
     {"id": "carrefour_be", "name": "Carrefour Frameries", "country": "BE", "search_url": "https://carrefour.be", "active": True},
-    {"id": "intermarche_be", "name": "Intermarché Frameries", "country": "BE", "search_url": "https://intermarche.be", "active": True},
-    {"id": "match_bavay", "name": "Match Bavay", "country": "FR", "search_url": "https://supermarchesmatch.fr", "active": True},
+    {"id": "intermarche_be", "name": "Intermarché Frameries", "country": "BE", "search_url": "https://google.com+", "active": True},
+    {"id": "match_bavay", "name": "Match Bavay", "country": "FR", "search_url": "https://google.com+", "active": True},
     {"id": "carrefour_bavay", "name": "Carrefour Bavay", "country": "FR", "search_url": "https://carrefour.fr", "active": True},
-    {"id": "leclerc_feignies", "name": "E.Leclerc Feignies", "country": "FR", "search_url": "https://e.leclerc", "active": True},
-    {"id": "biocoop_maubeuge", "name": "Biocoop Maubeuge", "country": "FR", "search_url": "https://biocoop.fr", "active": True}
+    {"id": "leclerc_feignies", "name": "E.Leclerc Feignies", "country": "FR", "search_url": "https://google.com+", "active": True},
+    {"id": "biocoop_maubeuge", "name": "Biocoop Maubeuge", "country": "FR", "search_url": "https://google.com+", "active": True}
 ]
 
 DEFAULT_FAVORITES = [
