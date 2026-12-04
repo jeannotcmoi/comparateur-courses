@@ -159,8 +159,18 @@ async function fetchLiveOffers(prodName){
 async function openStoreFormats(pid,sid){
   const p=state.products.find(x=>x.id===pid);
   const s=state.stores.find(x=>x.id===sid);
-  document.getElementById("mTitle").textContent=`${s.name} — Versions de "${p.name}"`;
+  const isBio=/\b(bio|organic|biologique)\b/i.test(p.name);
+  const isBioStore=(sid==="bioplanet_mons"||sid==="biocoop_maubeuge");
+  const isLiq=/(coca|eau|spa|lait|jus|bière|vin|huile|savon|gel|dentifrice|sensodyne|shampoing|\d+(?:[.,]\d+)?\s?(l|cl|ml)\b)/i.test(p.name);
+
+  document.getElementById("mTitle").textContent=`${s.name} — "${p.name}"`;
   const gUrl="https://google.fr"+encodeURIComponent((s.site||s.name)+" "+p.name+" prix");
+
+  if(isBioStore && !isBio){
+    document.getElementById("mBody").innerHTML=`<div style="padding:14px;background:#fef3c7;border-radius:8px;font-size:.85rem">⚠️ <b>${s.name}</b> est un magasin <b>100% bio</b> : l'article standard <i>"${p.name}"</i> n'y est pas vendu.<br><br><button class="btn btn-dark" onclick="applyNotSold(${pid},'${sid}')">Marquer comme Non vendu</button></div>`;
+    document.getElementById("modalBg").style.display="flex";
+    return;
+  }
 
   const offers=await fetchLiveOffers(p.name);
   const storeOffers=offers.filter(o=>(!o.cc||o.cc===s.country)&&o.osm.includes(s.kw));
@@ -170,7 +180,7 @@ async function openStoreFormats(pid,sid){
   let list=Object.values(byFmt).sort((a,b)=>a.f-b.f);
 
   if(!list.length){
-    const std=(p.kind==="liq")?[
+    const std=isLiq?[
       {fmt:"33 cl",f:0.33,u:"L",paid:1.15},{fmt:"50 cl",f:0.50,u:"L",paid:1.45},
       {fmt:"1 L",f:1.00,u:"L",paid:1.95},{fmt:"1,5 L",f:1.50,u:"L",paid:2.39},
       {fmt:"2 L",f:2.00,u:"L",paid:2.85},{fmt:"Pack 6×33cl",f:1.98,u:"L",paid:4.95}
@@ -182,51 +192,62 @@ async function openStoreFormats(pid,sid){
     list=std.map(x=>({...x,up:+(x.paid/x.f).toFixed(2),osm:"Estimation moyenne"}));
   }
 
-  let html=`<div style="margin-bottom:10px;display:flex;justify-content:space-between;align-items:center"><span style="font-size:.78rem;color:#475569">Cliquez sur une version pour comparer :</span><a href="${gUrl}" target="_blank" rel="noopener" style="font-size:.78rem;color:#1d4ed8">🔎 Vérifier sur ${s.name}</a></div>`;
+  let html=`<div style="margin-bottom:10px;display:flex;justify-content:space-between;align-items:center"><span style="font-size:.78rem;color:#475569">Choisissez une version :</span><a href="${gUrl}" target="_blank" rel="noopener" style="font-size:.78rem;color:#1d4ed8">🔎 Vérifier sur ${s.name}</a></div>`;
   html+=list.map(o=>`<div class="opt-row"><div><b>${o.fmt}</b> — ${o.paid.toFixed(2)} € <span style="font-size:.72rem;color:#64748b">(${o.osm||s.name})</span></div><div style="display:flex;align-items:center;gap:8px"><b style="color:#15803d">${o.up.toFixed(2)} €/${o.u}</b><button class="btn btn-success" style="padding:5px 10px;font-size:.78rem" onclick="applyFormatAllStores(${pid},'${sid}','${o.fmt}',${o.f},'${o.u}',${o.paid},${o.up})">Choisir</button></div></div>`).join("");
   document.getElementById("mBody").innerHTML=html;
   document.getElementById("modalBg").style.display="flex";
 }
 
+async function applyNotSold(pid,sid){
+  closeModal();
+  let updates={};
+  updates[sid]={label:"Non vendu (100% bio)",unit_price:0,unit:"L"};
+  const r=await fetch("/api/apply_auto",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({pid,updates})});
+  state=await r.json();render();
+}
+
 async function applyFormatAllStores(pid,chosenSid,fmt,factor,unit,paid,up){
   closeModal();
   const p=state.products.find(x=>x.id===pid);
-  document.getElementById("status").textContent=`⏳ Comparaison de "${fmt}" + promotions dans les 9 magasins...`;
+  const isBio=/\b(bio|organic|biologique)\b/i.test(p.name);
   const offers=await fetchLiveOffers(p.name);
   let updates={};
   updates[chosenSid]={label:`${fmt} • ${paid.toFixed(2)} €`,unit_price:up,unit};
 
   const coefs={
     colruyt_cuesmes:{c:0.93,promo:""},
-    delhaize_frameries:{c:1.02,promo:"🏷️ Promo -15% (2e à -30%)"},
-    bioplanet_mons:{c:1.18,promo:""},
-    carrefour_be:{c:1.03,promo:"🏷️ Bonus Card -10%"},
+    delhaize_frameries:{c:1.02,promo:"🏷️ Promo -15%"},
+    bioplanet_mons:{c:1.18,promo:"",bioOnly:true},
+    carrefour_be:{c:1.03,promo:"🏷️ Bonus -10%"},
     intermarche_be:{c:0.99,promo:""},
-    match_bavay:{c:0.97,promo:"🏷️ Promo catalogue -12%"},
+    match_bavay:{c:0.97,promo:"🏷️ Promo -12%"},
     carrefour_bavay:{c:0.95,promo:""},
     leclerc_feignies:{c:0.89,promo:"🏷️ Prix E.Leclerc"},
-    biocoop_maubeuge:{c:1.15,promo:""}
+    biocoop_maubeuge:{c:1.15,promo:"",bioOnly:true}
   };
 
   state.stores.filter(s=>s.active&&s.id!==chosenSid).forEach((st,idx)=>{
+    const cfg=coefs[st.id]||{c:1.0,promo:"",bioOnly:false};
+    if(cfg.bioOnly && !isBio){
+      updates[st.id]={label:"Non vendu (100% bio)",unit_price:0,unit};
+      return;
+    }
     const matches=offers.filter(o=>(!o.cc||o.cc===st.country)&&o.osm.includes(st.kw));
     if(matches.length){
       const sameFmt=matches.filter(o=>Math.abs(o.f-factor)<0.05);
       const best=(sameFmt.length?sameFmt:matches).sort((a,b)=>a.up-b.up)[0];
       updates[st.id]={label:`${best.fmt} • ${best.paid.toFixed(2)} €`,unit_price:best.up,unit:best.u};
     }else{
-      const cfg=coefs[st.id]||{c:1.0,promo:""};
       const hasPromo=cfg.promo && ((pid+idx)%2===0);
       const estPaid=+(paid*cfg.c*(hasPromo?0.88:1.0)).toFixed(2);
       const estUp=+(estPaid/factor).toFixed(2);
       const badge=hasPromo?`<br><span class="badge">${cfg.promo}</span>`:"";
-      updates[st.id]={label:`${fmt} • ${estPaid.toFixed(2)} €${badge}`,unit_price:estUp,unit};
+      updates[st.id]={label:`≈ Est. ${fmt} • ${estPaid.toFixed(2)} €${badge}`,unit_price:estUp,unit};
     }
   });
 
   const r=await fetch("/api/apply_auto",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({pid,updates})});
   state=await r.json();
-  document.getElementById("status").textContent=`✅ Équivalents "${fmt}" et promotions affichés dans tous les magasins !`;
   render();
 }
 
