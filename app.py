@@ -197,18 +197,19 @@ function render(){
     const minU=vals.length?Math.min(...vals):0;
     const cells=act.map(s=>{
       const ex=p.results[s.id],isB=(ex&&ex.unit_price>0&&ex.unit_price===minU);
-             const urls={
-        colruyt_cuesmes:"https://collectandgo.be",
-        delhaize_frameries:"https://delhaize.be",
-        bioplanet_mons:"https://bioplanet.be",
-        carrefour_be:"https://carrefour.be",
-        intermarche_be:"https://intermarche.be",
-        match_bavay:"https://supermarchesmatch.fr",
-        carrefour_bavay:"https://carrefour.fr",
-        leclerc_feignies:"https://e.leclerc",
-        biocoop_maubeuge:"https://biocoop.fr"
+             const sites={
+        colruyt_cuesmes:"site:collectandgo.be",
+        delhaize_frameries:"site:delhaize.be",
+        bioplanet_mons:"site:bioplanet.be",
+        carrefour_be:"site:carrefour.be",
+        intermarche_be:"site:intermarche.be",
+        match_bavay:"site:supermarchesmatch.fr",
+        carrefour_bavay:"site:carrefour.fr",
+        leclerc_feignies:"site:e.leclerc",
+        biocoop_maubeuge:"site:biocoop.fr"
       };
-      const targetUrl=(urls[s.id]||"https://google.com")+encodeURIComponent(term);
+      const targetUrl="https://google.com"+encodeURIComponent((sites[s.id]||s.name)+" "+term+" prix");
+
       const c=ex?`<span class="prod-label">${ex.label}</span><span class="main-price">${ex.unit_price.toFixed(2)} €/${ex.unit}</span>`:`<span style="color:#94a3b8">-</span>`;
       return `<td class="${isB?"best":""}">${c}<div><a class="link-btn" href="${targetUrl}" target="_blank" rel="noopener">🔍 Catalogue</a><button type="button" class="link-btn" onclick="editPrice(${p.id},'${s.id}')">✏️</button></div></td>`;
     }).join("");
