@@ -366,21 +366,6 @@ def api_search_catalog():
 
 from concurrent.futures import ThreadPoolExecutor
 
-def fetch_all_stores_parallel(label, stores, factor, unit, fmt):
-    active_stores = [s for s in stores if s["active"]]
-    results = {}
-    with ThreadPoolExecutor(max_workers=9) as executor:
-        futures = {executor.submit(extract_price_from_web, label, s, factor, unit, fmt): s for s in active_stores}
-        for fut in futures:
-            s = futures[fut]
-            try:
-                found = fut.result()
-                if found:
-                    results[s["id"]] = {"exact": found, "promo": None}
-            except Exception:
-                pass
-    return filter_row_results(results)
-
 @app.route("/api/add_selected", methods=["POST"])
 def api_add_selected():
     data = load_data()
