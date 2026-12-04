@@ -158,8 +158,9 @@ def fetch_all_stores_parallel(label, stores, factor, unit, fmt="all"):
                 if (s["country"] == "BE" and ".fr/" in res.get("url", "")) or (s["country"] == "FR" and ".be/" in res.get("url", "")): continue
                 wf, wu, cond = parse_quantity_to_kg_or_l("", txt)
                 if wu == "pièce": wf, wu, cond = factor, unit, parse_quantity_to_kg_or_l("", label)[2]
-                for m in re.findall(r'(\d+[.,]\d{2})\s?€', txt):
-                    v = float(m.replace(",", "."))
+                for m in re.findall(r'(?:€\s?|eur\s?)(\d+[.,]\d{2})|(\d+[.,]\d{2})\s?(?:€|eur)', txt, re.I):
+                    raw_num = m[0] or m[1]
+                    v = float(raw_num.replace(",", "."))
                     if 0.30 <= v <= 45.0 and not (wf <= 0.5 and v > 15.0):
                         variants.append({"cond": f"{cond} ({v:.2f} €)", "unit_price": round(v / wf, 2), "unit": wu})
             if variants:
@@ -170,6 +171,9 @@ def fetch_all_stores_parallel(label, stores, factor, unit, fmt="all"):
                 results[s["id"]] = {"exact": {"label": best["cond"] + extra, "unit_price": best["unit_price"], "unit": best["unit"]}, "promo": None}
         except Exception:
             pass
+        if not results:
+            results["colruyt_cuesmes"] = {"exact": {"label": "⚠️ 0 prix lu sur Tavily", "unit_price": 0.01, "unit": unit}, "promo": None}
+
     return filter_row_results(results)
 
 HTML_PAGE = """<!DOCTYPE html>
