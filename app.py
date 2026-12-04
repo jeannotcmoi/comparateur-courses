@@ -188,9 +188,10 @@ function render(){
     }).join('');
     return '<tr><td><b>'+p.name+'</b></td>'+cells+'<td><button class="btn" style="background:#dc2626;color:#fff;padding:4px 8px" onclick="delProd('+p.id+')">×</button></td></tr>';
   }).join('');
-  document.getElementById('compTable').innerHTML=th+(rows||'<tr><td colspan="'+(act.length+2)+'" style="padding:20px;color:#64748b">Cliquez sur un produit ci-dessus pour commencer votre comparateur.</td></tr>');
+  document.getElementById('compTable').innerHTML=th+(rows||'<tr><td colspan="'+(act.length+2)+'" style="padding:20px;color:#64748b">Cliquez sur un produit ci-dessus.</td></tr>');
 }
 loadState();
+
 </script>
 </body>
 </html>"""
