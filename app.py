@@ -92,7 +92,7 @@ def extract_price_from_web(query, store, factor, unit, fmt="all"):
         if tavily_key:
             r = requests.post("https://tavily.com", json={"api_key": tavily_key, "query": q_str, "search_depth": "basic", "max_results": 8}, timeout=10)
             if r.status_code == 200:
-                organic_list = [{"title": x.get("title", ""), "link": x.get("url", ""), "snippet": x.get("content", "")[:600]} for x in r.json().get("results", [])]
+                organic_list = [{"title": x.get("title", ""), "link": x.get("url", ""), "snippet": x.get("content", "")[:1500]} for x in r.json().get("results", [])]
             else:
                 return {"label": f"⚠️ Tavily {r.status_code}", "unit_price": 0.0, "unit": unit, "is_alt": False}
 
@@ -115,7 +115,7 @@ def extract_price_from_web(query, store, factor, unit, fmt="all"):
             snippet = f"{title} {org.get('snippet', '')}"
             if (is_be and ".fr/" in link) or (not is_be and ".be/" in link):
                 continue
-            if not (any(a in title.lower() or a in link for a in aliases) or (domain and domain in link)):
+            if not (any(a in snippet.lower() or a in link for a in aliases) or (domain and domain in link)):
                 continue
             if must_have and not any(mw in snippet.lower() for mw in must_have):
                 continue
@@ -165,7 +165,7 @@ def filter_row_results(results):
 
 def fetch_all_stores_parallel(label, stores, factor, unit, fmt):
     results = {}
-    with ThreadPoolExecutor(max_workers=9) as ex:
+    with ThreadPoolExecutor(max_workers=3) as ex:
         futs = {ex.submit(extract_price_from_web, label, s, factor, unit, fmt): s for s in stores if s["active"]}
         for f, s in futs.items():
             try:
