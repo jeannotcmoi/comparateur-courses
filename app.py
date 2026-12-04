@@ -161,7 +161,9 @@ async function openStoreFormats(pid,sid){
   const s=state.stores.find(x=>x.id===sid);
   const isBio=/\b(bio|organic|biologique)\b/i.test(p.name);
   const isBioStore=(sid==="bioplanet_mons"||sid==="biocoop_maubeuge");
-  const isLiq=/(coca|eau|spa|lait|jus|bière|vin|huile|savon|gel|dentifrice|sensodyne|shampoing|\d+(?:[.,]\d+)?\s?(l|cl|ml)\b)/i.test(p.name);
+  const isHyg=/(sensodyne|dentifrice|savon|gel|shampoing|crème|déodorant|\d+\s?ml\b)/i.test(p.name);
+  const isLiq=!isHyg && /(coca|eau|spa|lait|jus|bière|vin|huile|\d+(?:[.,]\d+)?\s?(l|cl)\b)/i.test(p.name);
+
 
   document.getElementById("mTitle").textContent=`${s.name} — "${p.name}"`;
   const gUrl="https://google.fr"+encodeURIComponent((s.site||s.name)+" "+p.name+" prix");
@@ -180,7 +182,10 @@ async function openStoreFormats(pid,sid){
   let list=Object.values(byFmt).sort((a,b)=>a.f-b.f);
 
   if(!list.length){
-    const std=isLiq?[
+        const std=isHyg?[
+      {fmt:"50 ml",f:0.05,u:"L",paid:2.60},{fmt:"75 ml",f:0.075,u:"L",paid:3.45},
+      {fmt:"100 ml",f:0.10,u:"L",paid:4.20},{fmt:"Lot 2×75ml",f:0.15,u:"L",paid:5.90}
+    ]:isLiq?[
       {fmt:"33 cl",f:0.33,u:"L",paid:1.15},{fmt:"50 cl",f:0.50,u:"L",paid:1.45},
       {fmt:"1 L",f:1.00,u:"L",paid:1.95},{fmt:"1,5 L",f:1.50,u:"L",paid:2.39},
       {fmt:"2 L",f:2.00,u:"L",paid:2.85},{fmt:"Pack 6×33cl",f:1.98,u:"L",paid:4.95}
@@ -189,6 +194,7 @@ async function openStoreFormats(pid,sid){
       {fmt:"500 g",f:0.50,u:"kg",paid:2.10},{fmt:"1 kg",f:1.00,u:"kg",paid:3.60},
       {fmt:"1,5 kg",f:1.50,u:"kg",paid:4.90},{fmt:"Lot 2×500g",f:1.00,u:"kg",paid:3.80}
     ];
+
     list=std.map(x=>({...x,up:+(x.paid/x.f).toFixed(2),osm:"Estimation moyenne"}));
   }
 
@@ -276,7 +282,7 @@ function render(){
     const minU=vals.length?Math.min(...vals):0;
     const cells=act.map(s=>{
       const ex=p.results[s.id],isB=(ex&&ex.unit_price>0&&ex.unit_price===minU);
-      const inner=ex?`<span class="prod-label">${ex.label}</span><span class="main-price">${ex.unit_price.toFixed(2)} €/${ex.unit}</span>`:`<span style="color:#1d4ed8;font-size:.75rem">🔍 Voir formats</span>`;
+      const inner=ex?(ex.unit_price>0?`<span class="prod-label">${ex.label}</span><span class="main-price">${ex.unit_price.toFixed(2)} €/${ex.unit}</span>`:`<span style="color:#94a3b8;font-size:.72rem">${ex.label}</span>`):`<span style="color:#1d4ed8;font-size:.75rem">🔍 Voir formats</span>`;
       return `<td class="${isB?"best":""}" onclick="openStoreFormats(${p.id},'${s.id}')"><div class="cell-box">${inner}</div></td>`;
     }).join("");
     return `<tr><td><b>${p.name}</b></td>${cells}<td><button class="btn" style="background:#dc2626;color:#fff;padding:4px 8px" onclick="delProd(${p.id})">×</button></td></tr>`;
