@@ -168,12 +168,10 @@ function render(){
   document.getElementById('favList').innerHTML=state.favorites.map((f,i)=>'<span class="fav-chip" onclick="addFav('+i+')">+ '+f.label+' <b onclick="delFav(event,'+i+')" style="opacity:.6">×</b></span>').join('');
   document.getElementById('storeBar').innerHTML=state.stores.map(s=>'<span class="store-pill '+(s.active?'':'off')+'" onclick="toggleStore(\''+s.id+'\')">'+s.name+'</span>').join('');
   const act=state.stores.filter(s=>s.active);
-
-    if(isGsm){
+  if(isGsm){
     document.getElementById('gsmView').innerHTML='<div class="card">Basculez sur <b>Vue Tableau (PC)</b> pour gérer vos prix.</div>';
     return;
   }
-
   let th='<tr><th>Produit</th>'+act.map(s=>'<th><span class="badge '+(s.country==='FR'?'badge-fr':'')+'">'+s.country+'</span><br>'+s.name+'</th>').join('')+'<th></th></tr>';
   let rows=state.products.map(p=>{
     const term=p.name.split('(')[0].trim();
