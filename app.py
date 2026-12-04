@@ -208,7 +208,7 @@ function render(){
         leclerc_feignies:"site:e.leclerc",
         biocoop_maubeuge:"site:biocoop.fr"
       };
-        const targetUrl="https://google.com"+encodeURIComponent((sites[s.id]||s.name)+" "+term+" prix");
+        const targetUrl="https://google.com/?q="+encodeURIComponent((sites[s.id]||s.name)+" "+term+" prix");
 
 
       const c=ex?`<span class="prod-label">${ex.label}</span><span class="main-price">${ex.unit_price.toFixed(2)} €/${ex.unit}</span>`:`<span style="color:#94a3b8">-</span>`;
