@@ -90,9 +90,12 @@ def extract_price_from_web(query, store, factor, unit, fmt="all"):
         q_str = f"{brand_kw} {short_q} prix"
         organic_list = []
         if tavily_key:
-            r = requests.post("https://tavily.com", json={"api_key": tavily_key, "query": q_str, "max_results": 8}, timeout=8)
+            r = requests.post("https://tavily.com", json={"api_key": tavily_key, "query": q_str, "search_depth": "basic", "max_results": 8}, timeout=10)
             if r.status_code == 200:
-                organic_list = [{"title": x.get("title", ""), "link": x.get("url", ""), "snippet": x.get("content", "")} for x in r.json().get("results", [])]
+                organic_list = [{"title": x.get("title", ""), "link": x.get("url", ""), "snippet": x.get("content", "")[:600]} for x in r.json().get("results", [])]
+            else:
+                return {"label": f"⚠️ Tavily {r.status_code}", "unit_price": 0.0, "unit": unit, "is_alt": False}
+
         else:
             headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Firefox/128.0"}
             r = requests.post("https://duckduckgo.com", data={"q": q_str, "kl": "be-fr" if is_be else "fr-fr"}, headers=headers, timeout=8)
@@ -116,9 +119,7 @@ def extract_price_from_web(query, store, factor, unit, fmt="all"):
                 continue
             if must_have and not any(mw in snippet.lower() for mw in must_have):
                 continue
-            if re.search(r'\b(2020|2021|2022|2023)\b', snippet):
-                continue
-
+            
             wf, wu, cond = parse_quantity_to_kg_or_l("", snippet)
             if wu == "pièce":
                 wf, wu, cond = parse_quantity_to_kg_or_l("", query)
