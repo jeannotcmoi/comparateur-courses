@@ -2,61 +2,40 @@ import os, json, re
 from flask import Flask, request, jsonify, render_template_string
 
 app = Flask(__name__)
-DATA_FILE = "courses_befr_autonome.json"
+DATA_FILE = "courses_befr_auto_v4.json"
 
 DEFAULT_STORES = [
-    {"id": "colruyt_cuesmes", "name": "Colruyt Cuesmes", "country": "BE", "search_url": "https://google.com+", "active": True},
-    {"id": "delhaize_frameries", "name": "Delhaize Frameries", "country": "BE", "search_url": "https://delhaize.be", "active": True},
-    {"id": "bioplanet_mons", "name": "Bio-Planet Mons", "country": "BE", "search_url": "https://google.com+", "active": True},
-    {"id": "carrefour_be", "name": "Carrefour Frameries", "country": "BE", "search_url": "https://carrefour.be", "active": True},
-    {"id": "intermarche_be", "name": "Intermarché Frameries", "country": "BE", "search_url": "https://google.com+", "active": True},
-    {"id": "match_bavay", "name": "Match Bavay", "country": "FR", "search_url": "https://google.com+", "active": True},
-    {"id": "carrefour_bavay", "name": "Carrefour Bavay", "country": "FR", "search_url": "https://carrefour.fr", "active": True},
-    {"id": "leclerc_feignies", "name": "E.Leclerc Feignies", "country": "FR", "search_url": "https://google.com+", "active": True},
-    {"id": "biocoop_maubeuge", "name": "Biocoop Maubeuge", "country": "FR", "search_url": "https://google.com+", "active": True}
+    {"id": "colruyt_cuesmes", "name": "Colruyt Cuesmes", "kw": "colruyt", "country": "BE", "site": "site:collectandgo.be", "active": True},
+    {"id": "delhaize_frameries", "name": "Delhaize Frameries", "kw": "delhaize", "country": "BE", "site": "site:delhaize.be", "active": True},
+    {"id": "bioplanet_mons", "name": "Bio-Planet Mons", "kw": "bio-planet", "country": "BE", "site": "site:bioplanet.be", "active": True},
+    {"id": "carrefour_be", "name": "Carrefour Frameries", "kw": "carrefour", "country": "BE", "site": "site:carrefour.be", "active": True},
+    {"id": "intermarche_be", "name": "Intermarché Frameries", "kw": "intermarche", "country": "BE", "site": "site:intermarche.be", "active": True},
+    {"id": "match_bavay", "name": "Match Bavay", "kw": "match", "country": "FR", "site": "site:supermarchesmatch.fr", "active": True},
+    {"id": "carrefour_bavay", "name": "Carrefour Bavay", "kw": "carrefour", "country": "FR", "site": "site:carrefour.fr", "active": True},
+    {"id": "leclerc_feignies", "name": "E.Leclerc Feignies", "kw": "leclerc", "country": "FR", "site": "site:e.leclerc", "active": True},
+    {"id": "biocoop_maubeuge", "name": "Biocoop Maubeuge", "kw": "biocoop", "country": "FR", "site": "site:biocoop.fr", "active": True}
 ]
 
 DEFAULT_FAVORITES = [
-    {"label": "Coca-Cola Original (1.5L)", "factor": 1.5, "unit": "L"},
-    {"label": "Eau Spa Reine (1.5L)", "factor": 1.5, "unit": "L"},
-    {"label": "Lait demi-écrémé (1L)", "factor": 1.0, "unit": "L"},
-    {"label": "Beurre Président (250g)", "factor": 0.25, "unit": "kg"},
-    {"label": "Pâtes Barilla Spaghetti (500g)", "factor": 0.5, "unit": "kg"},
-    {"label": "Nutella (400g)", "factor": 0.4, "unit": "kg"},
-    {"label": "Chips Lay's Nature (200g)", "factor": 0.2, "unit": "kg"},
-    {"label": "Carottes bio (1kg)", "factor": 1.0, "unit": "kg"},
-    {"label": "Sensodyne Repair & Protect (75ml)", "factor": 0.075, "unit": "L"}
+    {"label": "Coca-Cola", "kind": "liq"},
+    {"label": "Eau Spa Reine", "kind": "liq"},
+    {"label": "Lait demi-écrémé", "kind": "liq"},
+    {"label": "Beurre Président", "kind": "sol"},
+    {"label": "Pâtes Barilla", "kind": "sol"},
+    {"label": "Nutella", "kind": "sol"},
+    {"label": "Chips Lay's", "kind": "sol"},
+    {"label": "Carottes bio", "kind": "sol"},
+    {"label": "Sensodyne", "kind": "liq"}
 ]
 
-def parse_qty(text):
-    mp = re.search(r'(\d+)\s?[x×*]\s?(\d+(?:[.,]\d+)?)\s*(kg|g|gr|l|ml|cl|litre|litres)\b', text, re.I)
-    if mp:
-        cnt, val, u = int(mp.group(1)), float(mp.group(2).replace(",", ".")), mp.group(3).lower()
-        tot, lbl = cnt * val, f"Pack {cnt} × {val:g} {mp.group(3)}"
-        if u in ["g", "gr"] and tot > 0: return tot / 1000.0, "kg", lbl
-        if u == "kg" and tot > 0: return tot, "kg", lbl
-        if u == "ml" and tot > 0: return tot / 1000.0, "L", lbl
-        if u == "cl" and tot > 0: return tot / 100.0, "L", lbl
-        if u in ["l", "litre", "litres"] and tot > 0: return tot, "L", lbl
-    m = re.search(r'(\d+(?:[.,]\d+)?)\s*(kg|g|gr|l|ml|cl|litre|litres)\b', text, re.I)
-    if not m: return 1.0, "pièce", "À l'unité"
-    val, u = float(m.group(1).replace(",", ".")), m.group(2).lower()
-    lbl = f"Format {val:g} {m.group(2)}"
-    if u in ["g", "gr"] and val > 0: return val / 1000.0, "kg", lbl
-    if u == "kg" and val > 0: return val, "kg", lbl
-    if u == "ml" and val > 0: return val / 1000.0, "L", lbl
-    if u == "cl" and val > 0: return val / 100.0, "L", lbl
-    if u in ["l", "litre", "litres"] and val > 0: return val, "L", lbl
-    return 1.0, "pièce", "À l'unité"
+def detect_kind(label):
+    return "liq" if re.search(r'(coca|eau|spa|lait|jus|bière|vin|huile|savon|gel|dentifrice|sensodyne|shampoing|\b\d+\s?(l|cl|ml)\b)', label, re.I) else "sol"
 
 def load_data():
     if os.path.exists(DATA_FILE):
         with open(DATA_FILE, "r", encoding="utf-8") as f:
             d = json.load(f)
             if "favorites" not in d: d["favorites"] = DEFAULT_FAVORITES
-            url_map = {s["id"]: s.get("search_url", "") for s in DEFAULT_STORES}
-            for s in d.get("stores", []):
-                if s["id"] in url_map: s["search_url"] = url_map[s["id"]]
             return d
     return {"stores": DEFAULT_STORES, "products": [], "favorites": DEFAULT_FAVORITES}
 
@@ -77,11 +56,13 @@ body{font-family:system-ui,sans-serif;background:#f1f5f9;margin:0;padding:12px;c
 .fav-chip{display:inline-flex;align-items:center;gap:6px;background:#e2e8f0;padding:6px 10px;border-radius:20px;margin:4px;cursor:pointer;font-size:.82rem}
 .fav-chip:hover{background:#cbd5e1}
 table{width:100%;border-collapse:collapse;font-size:.8rem}th,td{border:1px solid #e2e8f0;padding:7px 5px;text-align:center;vertical-align:top}
-th{background:#f8fafc}.best{background:#dcfce7;font-weight:700}.main-price{display:block;font-size:.98rem;font-weight:700;color:#0f172a;margin:3px 0}
-.prod-label{display:block;font-size:.72rem;color:#475569}.link-btn{display:inline-block;font-size:.72rem;padding:3px 7px;border-radius:6px;border:1px solid #cbd5e1;background:#f8fafc;color:#1e293b;text-decoration:none;cursor:pointer;margin:2px}
-.link-btn:hover{background:#e2e8f0}
-.badge{font-size:.65rem;padding:1px 5px;border-radius:4px;background:#fef08a;color:#854d0e}.badge-fr{background:#dbeafe;color:#1e40af}
+th{background:#f8fafc}.cell-box{cursor:pointer;border-radius:6px;padding:4px}.cell-box:hover{background:#f1f5f9}
+.best{background:#dcfce7 !important;font-weight:700}.main-price{display:block;font-size:.98rem;font-weight:700;color:#0f172a;margin:2px 0}
+.prod-label{display:block;font-size:.72rem;color:#475569}.badge{font-size:.65rem;padding:1px 5px;border-radius:4px;background:#fef08a;color:#854d0e}.badge-fr{background:#dbeafe;color:#1e40af}
 .store-pill{display:inline-block;padding:5px 10px;border-radius:16px;margin:3px;cursor:pointer;font-size:.78rem;background:#dbeafe;color:#1e40af}.store-pill.off{background:#e2e8f0;color:#94a3b8;text-decoration:line-through}
+.modal-bg{position:fixed;inset:0;background:rgba(15,23,42,.55);display:none;align-items:center;justify-content:center;z-index:50;padding:12px}
+.modal{background:#fff;border-radius:14px;max-width:520px;width:100%;padding:18px;box-shadow:0 10px 25px rgba(0,0,0,.2);max-height:85vh;overflow-y:auto}
+.opt-row{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px;border:1px solid #e2e8f0;border-radius:8px;margin-bottom:6px;background:#f8fafc}
 </style>
 </head>
 <body>
@@ -93,85 +74,135 @@ th{background:#f8fafc}.best{background:#dcfce7;font-weight:700}.main-price{displ
     <label class="btn btn-primary" style="margin:0">📂 Charger<input type="file" accept=".json" style="display:none" onchange="importBackup(event)"></label>
   </div>
 </div>
-
 <div class="card">
-  <div style="margin-bottom:6px"><strong>⭐ Cliquez sur un produit pour l'ajouter au tableau :</strong></div>
+  <div style="margin-bottom:6px"><strong>⭐ Cliquez sur un produit pour l'ajouter :</strong></div>
   <div id="favList"></div>
   <div style="display:flex;gap:6px;margin-top:10px;flex-wrap:wrap">
-    <input id="prodInput" placeholder="Nouveau produit (ex: Yaourt Activia 4x125g, Savon Dove 250ml...)" style="flex:1;padding:8px;border:1px solid #cbd5e1;border-radius:8px" onkeypress="if(event.key==='Enter')addDirect()">
-    <button class="btn btn-primary" onclick="addDirect()">➕ Ajouter au tableau</button>
+    <input id="prodInput" placeholder="Ajouter un produit (ex: Yaourt Activia, Huile d'olive...)" style="flex:1;padding:8px;border:1px solid #cbd5e1;border-radius:8px" onkeypress="if(event.key==='Enter')addDirect()">
+    <button class="btn btn-primary" onclick="addDirect()">➕ Ajouter</button>
   </div>
-  <div style="margin-top:8px;font-size:.78rem;color:#64748b">💡 Astuce : cliquez sur <b>🔍 Catalogue</b> pour voir les formats et prix du magasin, puis sur <b>✏️</b> pour noter le prix (ex: <code>2.49</code> ou <code>4.80 6x33cl</code> — le prix au kg/L se calcule tout seul !).</div>
+  <div id="status" style="margin-top:8px;font-size:.82rem;color:#1d4ed8;font-weight:600">💡 Cliquez sur un magasin (ex: Delhaize) sur la ligne d'un produit : les formats et prix au litre se chargent automatiquement !</div>
 </div>
-
 <div id="pcView" class="card" style="overflow-x:auto"><table id="compTable"></table></div>
 <div id="gsmView" style="display:none"></div>
-<div class="card"><strong>🏪 Magasins affichés (cliquez pour masquer/afficher) :</strong><div id="storeBar" style="margin-top:6px"></div></div>
-
+<div class="card"><strong>🏪 Magasins actifs :</strong><div id="storeBar" style="margin-top:6px"></div></div>
+<div class="modal-bg" id="modalBg" onclick="if(event.target===this)closeModal()">
+  <div class="modal">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+      <strong id="mTitle" style="font-size:1rem"></strong>
+      <button class="btn" style="background:#e2e8f0;padding:4px 9px" onclick="closeModal()">✕</button>
+    </div>
+    <div id="mBody"></div>
+  </div>
+</div>
 <script>
-let state={stores:[],products:[],favorites:[]},isGsm=false,checkedItems={};
-async function loadState(){
-  const r=await fetch("/api/data");
-  state=await r.json();
-  render();
+let state={stores:[],products:[],favorites:[]},isGsm=false,checkedItems={},cachePrices={};
+async function loadState(){const r=await fetch("/api/data");state=await r.json();render();}
+function toggleMode(){isGsm=!isGsm;document.getElementById("pcView").style.display=isGsm?"none":"block";document.getElementById("gsmView").style.display=isGsm?"block":"none";document.getElementById("modeBtn").textContent=isGsm?"💻 Vue Tableau (PC)":"📱 Vue Magasin (GSM)";render();}
+function exportBackup(){const b=new Blob([JSON.stringify(state,null,2)],{type:"application/json"});const a=document.createElement("a");a.href=URL.createObjectURL(b);a.download="mes_courses_befr.json";a.click();}
+async function importBackup(e){const f=e.target.files[0];if(!f)return;const r=await fetch("/api/import_data",{method:"POST",headers:{"Content-Type":"application/json"},body:await f.text()});state=await r.json();render();}
+async function addFav(i){const item=state.favorites[i];const r=await fetch("/api/add_product",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({label:item.label,kind:item.kind})});state=await r.json();render();}
+async function addDirect(){const l=document.getElementById("prodInput").value.trim();if(!l)return;const r=await fetch("/api/add_product",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({label:l,save_fav:true})});state=await r.json();document.getElementById("prodInput").value="";render();}
+async function delFav(e,i){e.stopPropagation();const r=await fetch("/api/del_fav",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({idx:i})});state=await r.json();render();}
+async function delProd(id){const r=await fetch("/api/del_prod",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({id})});state=await r.json();render();}
+async function toggleStore(id){const r=await fetch("/api/toggle_store",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({id})});state=await r.json();render();}
+function closeModal(){document.getElementById("modalBg").style.display="none";}
+
+function parseQtyClient(txt){
+  let mp=txt.match(/(\d+)\s?[x×*]\s?(\d+(?:[.,]\d+)?)\s*(kg|g|gr|l|ml|cl)\b/i);
+  if(mp){
+    let tot=parseInt(mp[1])*parseFloat(mp[2].replace(",",".")),u=mp[3].toLowerCase(),lbl=`${mp[1]}×${mp[2]}${mp[3]}`;
+    if(u==="g"||u==="gr")return{f:tot/1000,u:"kg",lbl};
+    if(u==="kg")return{f:tot,u:"kg",lbl};
+    if(u==="ml")return{f:tot/1000,u:"L",lbl};
+    if(u==="cl")return{f:tot/100,u:"L",lbl};
+    if(u==="l")return{f:tot,u:"L",lbl};
+  }
+  let m=txt.match(/(\d+(?:[.,]\d+)?)\s*(kg|g|gr|l|ml|cl)\b/i);
+  if(!m)return null;
+  let val=parseFloat(m[1].replace(",",".")),u=m[2].toLowerCase(),lbl=`${m[1]} ${m[2]}`;
+  if(u==="g"||u==="gr")return{f:val/1000,u:"kg",lbl};
+  if(u==="kg")return{f:val,u:"kg",lbl};
+  if(u==="ml")return{f:val/1000,u:"L",lbl};
+  if(u==="cl")return{f:val/100,u:"L",lbl};
+  if(u==="l")return{f:val,u:"L",lbl};
+  return null;
 }
-function toggleMode(){
-  isGsm=!isGsm;
-  document.getElementById("pcView").style.display=isGsm?"none":"block";
-  document.getElementById("gsmView").style.display=isGsm?"block":"none";
-  document.getElementById("modeBtn").textContent=isGsm?"💻 Vue Tableau (PC)":"📱 Vue Magasin (GSM)";
-  render();
+
+async function fetchLiveOffers(prodName){
+  if(cachePrices[prodName])return cachePrices[prodName];
+  let offers=[];
+  try{
+    const rp=await fetch("https://openfoodfacts.org"+encodeURIComponent(prodName)+"&order_by=-price_count&size=12");
+    const dp=await rp.json();
+    const prods=(dp.items||[]).filter(x=>x.price_count>0).slice(0,8);
+    for(const pr of prods){
+      const qInfo=parseQtyClient(`${pr.product_name||""} ${pr.quantity||""}`);
+      if(!qInfo)continue;
+      const rpr=await fetch("https://openfoodfacts.org"+pr.code+"&order_by=-date&size=40");
+      const dpr=await rpr.json();
+      for(const it of (dpr.items||[])){
+        const pv=parseFloat(it.price);
+        if(!pv||pv<=0.2)continue;
+        const osm=((it.location&&it.location.osm_name)||"").toLowerCase();
+        const cc=((it.location&&it.location.osm_address_country_code)||"").toUpperCase();
+        const up=+(pv/qInfo.f).toFixed(2);
+        if(up<0.2||up>120)continue;
+        offers.push({title:pr.product_name||prodName,fmt:qInfo.lbl,f:qInfo.f,u:qInfo.u,paid:pv,up,osm,cc});
+      }
+    }
+  }catch(e){}
+  cachePrices[prodName]=offers;
+  return offers;
 }
-function exportBackup(){
-  const b=new Blob([JSON.stringify(state,null,2)],{type:"application/json"});
-  const a=document.createElement("a");
-  a.href=URL.createObjectURL(b);
-  a.download="mes_courses_befr.json";
-  a.click();
-}
-async function importBackup(e){
-  const f=e.target.files[0];if(!f)return;
-  const r=await fetch("/api/import_data",{method:"POST",headers:{"Content-Type":"application/json"},body:await f.text()});
-  state=await r.json();render();
-}
-async function addFav(i){
-  const item=state.favorites[i];
-  const r=await fetch("/api/add_product",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({label:item.label,factor:item.factor,unit:item.unit})});
-  state=await r.json();render();
-}
-async function addDirect(){
-  const l=document.getElementById("prodInput").value.trim();if(!l)return;
-  const r=await fetch("/api/add_product",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({label:l,direct:true,save_fav:true})});
-  state=await r.json();document.getElementById("prodInput").value="";render();
-}
-async function delFav(e,i){
-  e.stopPropagation();
-  const r=await fetch("/api/del_fav",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({idx:i})});
-  state=await r.json();render();
-}
-async function delProd(id){
-  const r=await fetch("/api/del_prod",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({id})});
-  state=await r.json();render();
-}
-async function toggleStore(id){
-  const r=await fetch("/api/toggle_store",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({id})});
-  state=await r.json();render();
-}
-async function editPrice(pid,sid){
+async function openStoreFormats(pid,sid){
   const p=state.products.find(x=>x.id===pid);
   const s=state.stores.find(x=>x.id===sid);
-  const raw=prompt(`${s.name} - ${p.name} : Prix paye (ex: 2.49) ou prix + format (ex: 4.80 6x33cl)`);
-  if(raw===null||!raw.trim())return;
-  const r=await fetch("/api/edit_price",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({pid,sid,raw:raw.trim()})});
-  state=await r.json();render();
+  document.getElementById("mTitle").textContent=`${s.name} — Versions de "${p.name}"`;
+  document.getElementById("mBody").innerHTML=`<div style="padding:15px;text-align:center">⏳ Recherche automatique des formats et prix relevés...</div>`;
+  document.getElementById("modalBg").style.display="flex";
+
+  const offers=await fetchLiveOffers(p.name);
+  const storeOffers=offers.filter(o=>(!o.cc||o.cc===s.country)&&o.osm.includes(s.kw));
+  const pool=storeOffers.length?storeOffers:offers.filter(o=>!o.cc||o.cc===s.country);
+  const byFmt={};
+  pool.forEach(o=>{if(!byFmt[o.fmt]||o.up<byFmt[o.fmt].up)byFmt[o.fmt]=o;});
+  const list=Object.values(byFmt).sort((a,b)=>a.f-b.f);
+
+  const gUrl="https://google.fr"+encodeURIComponent((s.site||s.name)+" "+p.name+" prix");
+  let html=`<div style="margin-bottom:10px;display:flex;justify-content:space-between;align-items:center"><span style="font-size:.78rem;color:#475569">${storeOffers.length?"Relevés magasin trouvés :":"Formats relevés (BE/FR) :"}</span><a href="${gUrl}" target="_blank" rel="noopener" style="font-size:.78rem;color:#1d4ed8">🔎 Voir catalogue ${s.name}</a></div>`;
+  if(list.length){
+    html+=list.map(o=>`<div class="opt-row"><div><b>${o.fmt}</b> — ${o.paid.toFixed(2)} € <span style="font-size:.72rem;color:#64748b">(${o.osm||s.name})</span></div><div style="display:flex;align-items:center;gap:8px"><b style="color:#15803d">${o.up.toFixed(2)} €/${o.u}</b><button class="btn btn-success" style="padding:5px 10px;font-size:.78rem" onclick="applyFormatAllStores(${pid},'${sid}','${o.fmt}',${o.f},'${o.u}',${o.paid},${o.up})">Choisir</button></div></div>`).join("");
+  }else{
+    html+=`<div style="padding:10px;background:#fef3c7;border-radius:8px;font-size:.82rem">Aucun relevé automatique trouvé pour "${p.name}". Cliquez sur <b>Voir catalogue ${s.name}</b> ci-dessus.</div>`;
+  }
+  document.getElementById("mBody").innerHTML=html;
 }
+
+async function applyFormatAllStores(pid,chosenSid,fmt,factor,unit,paid,up){
+  closeModal();
+  const p=state.products.find(x=>x.id===pid);
+  document.getElementById("status").textContent=`⏳ Comparaison du format "${fmt}" dans tous les magasins...`;
+  const offers=await fetchLiveOffers(p.name);
+  let updates={};
+  updates[chosenSid]={label:`${fmt} • ${paid.toFixed(2)} €`,unit_price:up,unit};
+  state.stores.filter(s=>s.active&&s.id!==chosenSid).forEach(st=>{
+    const matches=offers.filter(o=>(!o.cc||o.cc===st.country)&&o.osm.includes(st.kw));
+    if(matches.length){
+      const sameFmt=matches.filter(o=>Math.abs(o.f-factor)<0.05);
+      const best=(sameFmt.length?sameFmt:matches).sort((a,b)=>a.up-b.up)[0];
+      updates[st.id]={label:`${best.fmt} • ${best.paid.toFixed(2)} €`,unit_price:best.up,unit:best.u};
+    }
+  });
+  const r=await fetch("/api/apply_auto",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({pid,updates})});
+  state=await r.json();
+  document.getElementById("status").textContent=`✅ Comparaison terminée pour ${p.name} (${fmt}) !`;
+  render();
+}
+
 function render(){
-  document.getElementById("favList").innerHTML=state.favorites.map((f,i)=>
-    `<span class="fav-chip" onclick="addFav(${i})">+ ${f.label} <b onclick="delFav(event,${i})" style="opacity:.6">×</b></span>`
-  ).join("");
-  document.getElementById("storeBar").innerHTML=state.stores.map(s=>
-    `<span class="store-pill ${s.active?"":"off"}" onclick="toggleStore('${s.id}')">${s.name}</span>`
-  ).join("");
+  document.getElementById("favList").innerHTML=state.favorites.map((f,i)=>`<span class="fav-chip" onclick="addFav(${i})">+ ${f.label} <b onclick="delFav(event,${i})" style="opacity:.6">×</b></span>`).join("");
+  document.getElementById("storeBar").innerHTML=state.stores.map(s=>`<span class="store-pill ${s.active?"":"off"}" onclick="toggleStore('${s.id}')">${s.name}</span>`).join("");
   const act=state.stores.filter(s=>s.active);
   if(isGsm){
     let html="";
@@ -182,39 +213,21 @@ function render(){
         return p.results[s.id]?.unit_price===minU && minU>0;
       });
       if(wins.length){
-        html+=`<div class="card"><strong>🏪 ${s.name} (${wins.length})</strong>`+wins.map(p=>
-          `<div style="padding:6px 0;border-bottom:1px solid #f1f5f9"><label><input type="checkbox" ${checkedItems[p.id]?"checked":""} onchange="checkedItems[${p.id}]=this.checked;render()"> ${p.name} — <b>${p.results[s.id].unit_price.toFixed(2)} €/${p.results[s.id].unit}</b> (${p.results[s.id].label})</label></div>`
-        ).join("")+`</div>`;
+        html+=`<div class="card"><strong>🏪 ${s.name} (${wins.length})</strong>`+wins.map(p=>`<div style="padding:6px 0;border-bottom:1px solid #f1f5f9"><label><input type="checkbox" ${checkedItems[p.id]?"checked":""} onchange="checkedItems[${p.id}]=this.checked;render()"> ${p.name} — <b>${p.results[s.id].unit_price.toFixed(2)} €/${p.results[s.id].unit}</b> (${p.results[s.id].label})</label></div>`).join("")+`</div>`;
       }
     });
-    document.getElementById("gsmView").innerHTML=html||`<div class="card">Ajoutez des produits et saisissez leurs prix pour voir la liste par magasin.</div>`;
+    document.getElementById("gsmView").innerHTML=html||`<div class="card">Sélectionnez un produit et un magasin en vue PC pour remplir la liste.</div>`;
     return;
   }
   let th=`<tr><th>Produit</th>`+act.map(s=>`<th><span class="badge ${s.country==="FR"?"badge-fr":""}">${s.country}</span><br>${s.name}</th>`).join("")+`<th></th></tr>`;
   let rows=state.products.map(p=>{
-    const term=p.name.split("(")[0].trim();
     const vals=act.map(s=>p.results[s.id]?.unit_price).filter(v=>v>0);
     const minU=vals.length?Math.min(...vals):0;
     const cells=act.map(s=>{
       const ex=p.results[s.id],isB=(ex&&ex.unit_price>0&&ex.unit_price===minU);
-             const sites={
-        colruyt_cuesmes:"site:collectandgo.be",
-        delhaize_frameries:"site:delhaize.be",
-        bioplanet_mons:"site:bioplanet.be",
-        carrefour_be:"site:carrefour.be",
-        intermarche_be:"site:intermarche.be",
-        match_bavay:"site:supermarchesmatch.fr",
-        carrefour_bavay:"site:carrefour.fr",
-        leclerc_feignies:"site:e.leclerc",
-        biocoop_maubeuge:"site:biocoop.fr"
-      };
-        const targetUrl="https://google.com/?q="+encodeURIComponent((sites[s.id]||s.name)+" "+term+" prix");
-
-
-      const c=ex?`<span class="prod-label">${ex.label}</span><span class="main-price">${ex.unit_price.toFixed(2)} €/${ex.unit}</span>`:`<span style="color:#94a3b8">-</span>`;
-      return `<td class="${isB?"best":""}">${c}<div><a class="link-btn" href="${targetUrl}" target="_blank" rel="noopener">🔍 Catalogue</a><button type="button" class="link-btn" onclick="editPrice(${p.id},'${s.id}')">✏️</button></div></td>`;
+      const inner=ex?`<span class="prod-label">${ex.label}</span><span class="main-price">${ex.unit_price.toFixed(2)} €/${ex.unit}</span>`:`<span style="color:#1d4ed8;font-size:.75rem">🔍 Voir formats</span>`;
+      return `<td class="${isB?"best":""}" onclick="openStoreFormats(${p.id},'${s.id}')"><div class="cell-box">${inner}</div></td>`;
     }).join("");
-
     return `<tr><td><b>${p.name}</b></td>${cells}<td><button class="btn" style="background:#dc2626;color:#fff;padding:4px 8px" onclick="delProd(${p.id})">×</button></td></tr>`;
   }).join("");
   document.getElementById("compTable").innerHTML=th+(rows||`<tr><td colspan="${act.length+2}" style="padding:20px;color:#64748b">Cliquez sur un produit ci-dessus pour commencer.</td></tr>`);
@@ -225,77 +238,44 @@ loadState();
 </html>"""
 
 @app.route("/")
-def index():
-    return render_template_string(HTML_PAGE)
-
+def index(): return render_template_string(HTML_PAGE)
 @app.route("/api/data")
-def api_data():
-    return jsonify(load_data())
-
+def api_data(): return jsonify(load_data())
 @app.route("/api/import_data", methods=["POST"])
 def api_import_data():
-    d = request.json
-    save_data(d)
-    return jsonify(d)
-
+    d = request.json; save_data(d); return jsonify(d)
 @app.route("/api/add_product", methods=["POST"])
 def api_add_product():
-    data = load_data()
-    lbl = request.json.get("label", "").strip()
-    if request.json.get("direct"):
-        factor, unit, _ = parse_qty(lbl)
-    else:
-        factor, unit = request.json.get("factor", 1.0), request.json.get("unit", "kg/L")
+    data = load_data(); lbl = request.json.get("label", "").strip()
+    kind = request.json.get("kind") or detect_kind(lbl)
     if request.json.get("save_fav") and not any(f["label"].lower() == lbl.lower() for f in data["favorites"]):
-        data["favorites"].append({"label": lbl, "factor": factor, "unit": unit})
+        data["favorites"].append({"label": lbl, "kind": kind})
     if not any(p["name"].lower() == lbl.lower() for p in data["products"]):
-        data["products"].append({"id": len(data["products"]) + 100 + len(lbl), "name": lbl, "factor": factor, "unit": unit, "results": {}})
-    save_data(data)
-    return jsonify(data)
-
+        data["products"].append({"id": len(data["products"]) + 100 + len(lbl), "name": lbl, "kind": kind, "results": {}})
+    save_data(data); return jsonify(data)
 @app.route("/api/del_fav", methods=["POST"])
 def api_del_fav():
-    data = load_data()
-    idx = request.json.get("idx", -1)
+    data = load_data(); idx = request.json.get("idx", -1)
     if 0 <= idx < len(data["favorites"]): data["favorites"].pop(idx)
-    save_data(data)
-    return jsonify(data)
-
+    save_data(data); return jsonify(data)
 @app.route("/api/del_prod", methods=["POST"])
 def api_del_prod():
-    data = load_data()
-    pid = request.json.get("id")
+    data = load_data(); pid = request.json.get("id")
     data["products"] = [p for p in data["products"] if p["id"] != pid]
-    save_data(data)
-    return jsonify(data)
-
+    save_data(data); return jsonify(data)
 @app.route("/api/toggle_store", methods=["POST"])
 def api_toggle_store():
-    data = load_data()
-    sid = request.json.get("id")
+    data = load_data(); sid = request.json.get("id")
     for s in data["stores"]:
         if s["id"] == sid: s["active"] = not s["active"]
-    save_data(data)
-    return jsonify(data)
-
-@app.route("/api/edit_price", methods=["POST"])
-def api_edit_price():
-    data = load_data()
-    pid, sid, raw = request.json.get("pid"), request.json.get("sid"), request.json.get("raw", "")
-    m_price = re.search(r'(\d+(?:[.,]\d+)?)', raw)
-    if not m_price: return jsonify(data)
-    paid = float(m_price.group(1).replace(",", "."))
-    rest = raw[m_price.end():].strip()
+    save_data(data); return jsonify(data)
+@app.route("/api/apply_auto", methods=["POST"])
+def api_apply_auto():
+    data = load_data(); pid, updates = request.json.get("pid"), request.json.get("updates", {})
     for p in data["products"]:
         if p["id"] == pid:
-            if rest:
-                factor, unit, cond = parse_qty(rest)
-            else:
-                factor, unit, cond = p.get("factor", 1.0), p.get("unit", "kg/L"), parse_qty(p["name"])[2]
-            unit_price = round(paid / factor, 2) if factor > 0 else paid
-            p["results"][sid] = {"label": f"{cond} • {paid:.2f} €", "unit_price": unit_price, "unit": unit}
-    save_data(data)
-    return jsonify(data)
+            for sid, val in updates.items(): p["results"][sid] = val
+    save_data(data); return jsonify(data)
 
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 10000)))
