@@ -5,7 +5,6 @@ app = Flask(__name__)
 DATA_FILE = "courses_befr_autonome.json"
 
 DEFAULT_STORES = [
-    DEFAULT_STORES = [
     {"id": "colruyt_cuesmes", "name": "Colruyt Cuesmes", "country": "BE", "search_url": "https://google.com+", "active": True},
     {"id": "delhaize_frameries", "name": "Delhaize Frameries", "country": "BE", "search_url": "https://delhaize.be", "active": True},
     {"id": "bioplanet_mons", "name": "Bio-Planet Mons", "country": "BE", "search_url": "https://google.com+", "active": True},
