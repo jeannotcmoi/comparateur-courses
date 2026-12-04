@@ -76,11 +76,9 @@ def parse_quantity_to_kg_or_l(qty_str, full_name=""):
     return 1.0, "pièce", "Vendu à l'unité"
 
 def extract_price_from_web(query, store, factor, unit, fmt="all"):
-    api_key = os.environ.get("SERPER_API_KEY", "").strip()
-    if not api_key: return {"label": "⚠️ Clé SERPER manquante", "unit_price": 0.0, "unit": unit, "is_alt": False}
+    tavily_key = os.environ.get("TAVILY_API_KEY", "").strip()
     base_name = re.sub(r'\([^)]*\)', '', query).strip()
-    raw_words = re.sub(r'[-]', ' ', base_name).split()
-    clean_words = [w for w in raw_words if w.lower() not in {"boni", "everyday", "delhaize", "carrefour", "auchan", "leclerc", "repere", "repère"} and not re.match(r'^\d+(?:[.,]\d+)?(ml|g|l|kg|cl)?$', w, re.I)]
+    clean_words = [w for w in re.sub(r'[-]', ' ', base_name).split() if w.lower() not in {"boni", "everyday", "delhaize", "carrefour", "auchan", "leclerc", "repere", "repère"} and not re.match(r'^\d+(?:[.,]\d+)?(ml|g|l|kg|cl)?$', w, re.I)]
     short_q = " ".join(clean_words[:4])
     must_have = [w.lower() for w in clean_words if len(w) >= 4 and w.lower() != "bio"][:2]
     brand_kw = (store.get("brand_kw") or store["name"].split()[0]).lower()
@@ -88,61 +86,74 @@ def extract_price_from_web(query, store, factor, unit, fmt="all"):
     is_be = (store.get("country") == "BE")
     aliases = [brand_kw.split()[0]] + (["collect"] if "colruyt" in brand_kw else [])
 
-    def query_serper(q_str):
-        conn = http.client.HTTPSConnection("google.serper.dev", timeout=8)
-        conn.request("POST", "/search", json.dumps({"q": q_str, "gl": "be" if is_be else "fr", "hl": "fr", "num": 10}), {"X-API-KEY": api_key, "Content-Type": "application/json"})
-        res = conn.getresponse()
-        if res.status != 200: return []
-        found_variants = []
-        for org in json.loads(res.read().decode("utf-8", "ignore")).get("organic", []):
+    try:
+        q_str = f"{brand_kw} {short_q} prix"
+        organic_list = []
+        if tavily_key:
+            r = requests.post("https://tavily.com", json={"api_key": tavily_key, "query": q_str, "max_results": 8}, timeout=8)
+            if r.status_code == 200:
+                organic_list = [{"title": x.get("title", ""), "link": x.get("url", ""), "snippet": x.get("content", "")} for x in r.json().get("results", [])]
+        else:
+            headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Firefox/128.0"}
+            r = requests.post("https://duckduckgo.com", data={"q": q_str, "kl": "be-fr" if is_be else "fr-fr"}, headers=headers, timeout=8)
+            if r.status_code == 200:
+                blocks = re.findall(r'<a class="result__a" href="([^"]+)"[^>]*>(.*?)</a>.*?<a class="result__snippet"[^>]*>(.*?)</a>', r.text, re.S)
+                for href, t_html, s_html in blocks[:10]:
+                    clean_link = urllib.parse.unquote(href.split("uddg=")[-1].split("&")[0]) if "uddg=" in href else href
+                    organic_list.append({
+                        "title": re.sub(r'<[^>]+>', '', t_html),
+                        "link": clean_link.lower(),
+                        "snippet": re.sub(r'<[^>]+>', '', s_html)
+                    })
+
+        variants = []
+        for org in organic_list:
             title, link = org.get("title", ""), (org.get("link") or "").lower()
             snippet = f"{title} {org.get('snippet', '')}"
-            if (is_be and ".fr/" in link) or (not is_be and ".be/" in link): continue
-            if not (any(a in title.lower() or a in link for a in aliases) or (domain and domain in link)): continue
-            if any(bt in title.lower() for bt in ("tous les produits", "produits |", "conserves", "page 2")): continue
-            if must_have and not any(mw in snippet.lower() for mw in must_have): continue
-            if re.search(r'\b(2020|2021|2022|2023)\b', snippet): continue
+            if (is_be and ".fr/" in link) or (not is_be and ".be/" in link):
+                continue
+            if not (any(a in title.lower() or a in link for a in aliases) or (domain and domain in link)):
+                continue
+            if must_have and not any(mw in snippet.lower() for mw in must_have):
+                continue
+            if re.search(r'\b(2020|2021|2022|2023)\b', snippet):
+                continue
 
             wf, wu, cond = parse_quantity_to_kg_or_l("", snippet)
-            if wu == "pièce": wf, wu, cond = parse_quantity_to_kg_or_l("", query)
+            if wu == "pièce":
+                wf, wu, cond = parse_quantity_to_kg_or_l("", query)
 
             um = re.search(r'(\d+[.,]\d{2})\s?€\s?/\s?(kg|l|litre)', snippet, re.I)
             if um:
                 v = float(um.group(1).replace(",", "."))
                 u_det = "L" if um.group(2).lower().startswith("l") else "kg"
                 if 0.15 <= v <= 150.0:
-                    found_variants.append({"cond": cond, "unit_price": v, "unit": u_det})
+                    variants.append({"cond": cond, "unit_price": v, "unit": u_det})
                     continue
 
             pm = re.search(r'(\d+[.,]\d{2})\s?(?:€|eur|euros)', snippet, re.I)
             if pm:
                 v = float(pm.group(1).replace(",", "."))
                 uf, uu = (wf, wu) if wu != "pièce" else (factor, unit)
-                if ("×" in cond and v < 2.50) or (uf <= 0.5 and v > 15.0): continue
+                if ("×" in cond and v < 2.50) or (uf <= 0.5 and v > 15.0):
+                    continue
                 if 0.25 <= v <= 45.0:
-                    found_variants.append({"cond": f"{cond} ({v:.2f} €)", "unit_price": round(v / uf, 2), "unit": uu})
-        return found_variants
+                    variants.append({"cond": f"{cond} ({v:.2f} €)", "unit_price": round(v / uf, 2), "unit": uu})
 
-        try:
-            variants = query_serper(f"{brand_kw} {short_q} prix") or (query_serper(f"site:{domain} {short_q}") if domain else [])
-            if not variants:
-                return None
-            variants.sort(key=lambda x: x["unit_price"])
-    
-            if not variants:
-                return None
-            variants.sort(key=lambda x: x["unit_price"])
-            best = variants[0]
-            others = []
-            seen_cond = {best["cond"]}
-            for v in variants[1:]:
-                if v["cond"] not in seen_cond and len(others) < 2:
-                    seen_cond.add(v["cond"])
-                    others.append(f"{v['cond']} → {v['unit_price']:.2f} €/{v['unit']}")
-            extra_txt = ("<br><span style='color:#64748b;font-size:0.68rem'>Autres : " + " | ".join(others) + "</span>") if others else ""
-            return {"label": best["cond"] + extra_txt, "unit_price": best["unit_price"], "unit": best["unit"], "is_alt": False}
-        except Exception:
+        if not variants:
             return None
+        variants.sort(key=lambda x: x["unit_price"])
+        best = variants[0]
+        others, seen = [], {best["cond"]}
+        for v in variants[1:]:
+            if v["cond"] not in seen and len(others) < 2:
+                seen.add(v["cond"])
+                others.append(f"{v['cond']} → {v['unit_price']:.2f} €/{v['unit']}")
+        extra = ("<br><span style='color:#64748b;font-size:0.68rem'>Autres : " + " | ".join(others) + "</span>") if others else ""
+        return {"label": best["cond"] + extra, "unit_price": best["unit_price"], "unit": best["unit"], "is_alt": False}
+    except Exception:
+        return None
+
 
 def filter_row_results(results):
     norms = sorted([v["exact"]["unit_price"] for v in results.values() if v["exact"]["unit_price"] > 0 and not v["exact"].get("is_alt")])
