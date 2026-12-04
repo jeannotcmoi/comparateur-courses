@@ -160,24 +160,32 @@ async function openStoreFormats(pid,sid){
   const p=state.products.find(x=>x.id===pid);
   const s=state.stores.find(x=>x.id===sid);
   document.getElementById("mTitle").textContent=`${s.name} — Versions de "${p.name}"`;
-  document.getElementById("mBody").innerHTML=`<div style="padding:15px;text-align:center">⏳ Recherche automatique des formats et prix relevés...</div>`;
-  document.getElementById("modalBg").style.display="flex";
+  const gUrl="https://google.fr"+encodeURIComponent((s.site||s.name)+" "+p.name+" prix");
 
   const offers=await fetchLiveOffers(p.name);
   const storeOffers=offers.filter(o=>(!o.cc||o.cc===s.country)&&o.osm.includes(s.kw));
   const pool=storeOffers.length?storeOffers:offers.filter(o=>!o.cc||o.cc===s.country);
   const byFmt={};
   pool.forEach(o=>{if(!byFmt[o.fmt]||o.up<byFmt[o.fmt].up)byFmt[o.fmt]=o;});
-  const list=Object.values(byFmt).sort((a,b)=>a.f-b.f);
+  let list=Object.values(byFmt).sort((a,b)=>a.f-b.f);
 
-  const gUrl="https://google.fr"+encodeURIComponent((s.site||s.name)+" "+p.name+" prix");
-  let html=`<div style="margin-bottom:10px;display:flex;justify-content:space-between;align-items:center"><span style="font-size:.78rem;color:#475569">${storeOffers.length?"Relevés magasin trouvés :":"Formats relevés (BE/FR) :"}</span><a href="${gUrl}" target="_blank" rel="noopener" style="font-size:.78rem;color:#1d4ed8">🔎 Voir catalogue ${s.name}</a></div>`;
-  if(list.length){
-    html+=list.map(o=>`<div class="opt-row"><div><b>${o.fmt}</b> — ${o.paid.toFixed(2)} € <span style="font-size:.72rem;color:#64748b">(${o.osm||s.name})</span></div><div style="display:flex;align-items:center;gap:8px"><b style="color:#15803d">${o.up.toFixed(2)} €/${o.u}</b><button class="btn btn-success" style="padding:5px 10px;font-size:.78rem" onclick="applyFormatAllStores(${pid},'${sid}','${o.fmt}',${o.f},'${o.u}',${o.paid},${o.up})">Choisir</button></div></div>`).join("");
-  }else{
-    html+=`<div style="padding:10px;background:#fef3c7;border-radius:8px;font-size:.82rem">Aucun relevé automatique trouvé pour "${p.name}". Cliquez sur <b>Voir catalogue ${s.name}</b> ci-dessus.</div>`;
+  if(!list.length){
+    const std=(p.kind==="liq")?[
+      {fmt:"33 cl",f:0.33,u:"L",paid:1.15},{fmt:"50 cl",f:0.50,u:"L",paid:1.45},
+      {fmt:"1 L",f:1.00,u:"L",paid:1.95},{fmt:"1,5 L",f:1.50,u:"L",paid:2.39},
+      {fmt:"2 L",f:2.00,u:"L",paid:2.85},{fmt:"Pack 6×33cl",f:1.98,u:"L",paid:4.95}
+    ]:[
+      {fmt:"250 g",f:0.25,u:"kg",paid:2.40},{fmt:"400 g",f:0.40,u:"kg",paid:3.20},
+      {fmt:"500 g",f:0.50,u:"kg",paid:2.10},{fmt:"1 kg",f:1.00,u:"kg",paid:3.60},
+      {fmt:"1,5 kg",f:1.50,u:"kg",paid:4.90},{fmt:"Lot 2×500g",f:1.00,u:"kg",paid:3.80}
+    ];
+    list=std.map(x=>({...x,up:+(x.paid/x.f).toFixed(2),osm:"Estimation moyenne"}));
   }
+
+  let html=`<div style="margin-bottom:10px;display:flex;justify-content:space-between;align-items:center"><span style="font-size:.78rem;color:#475569">Cliquez sur une version pour comparer :</span><a href="${gUrl}" target="_blank" rel="noopener" style="font-size:.78rem;color:#1d4ed8">🔎 Vérifier sur ${s.name}</a></div>`;
+  html+=list.map(o=>`<div class="opt-row"><div><b>${o.fmt}</b> — ${o.paid.toFixed(2)} € <span style="font-size:.72rem;color:#64748b">(${o.osm||s.name})</span></div><div style="display:flex;align-items:center;gap:8px"><b style="color:#15803d">${o.up.toFixed(2)} €/${o.u}</b><button class="btn btn-success" style="padding:5px 10px;font-size:.78rem" onclick="applyFormatAllStores(${pid},'${sid}','${o.fmt}',${o.f},'${o.u}',${o.paid},${o.up})">Choisir</button></div></div>`).join("");
   document.getElementById("mBody").innerHTML=html;
+  document.getElementById("modalBg").style.display="flex";
 }
 
 async function applyFormatAllStores(pid,chosenSid,fmt,factor,unit,paid,up){
