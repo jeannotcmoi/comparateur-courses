@@ -137,10 +137,11 @@ function render(){
         const minU=vals.length?Math.min(...vals):0;
         return p.results[s.id]?.unit_price===minU && minU>0;
       });
-      if(wins.length){
-        html+='<div class="card"><strong>🏪 '+s.name+' ('+wins.length+')</strong>'+wins.map(p=>'<div style="padding:6px 0;border-bottom:1px solid #f1f5f9"><label><input type="checkbox" '+(checkedItems[p.id]?'checked':'')+' onchange="checkedItems['+p.id+']=this.checked;render()"> <span style="'+(checkedItems[p.id]?'text-decoration:line-through;color:#94a3b8':'')+'">'+p.name+' — <b>'+p.results[s.id].unit_price.toFixed(2)+' €/'+p.results[s.id].unit+'</b> ('+p.results[s.id].label+')</span></label></div>').join('')+'</div>';
+  if(wins.length){
+        html+='<div class="card"><strong>🏪 '+s.name+' ('+wins.length+')</strong>'+wins.map(p=>'<div style="padding:6px 0;border-bottom:1px solid #f1f5f9"><label><input type="checkbox" '+(checkedItems[p.id]?'checked':'')+' onchange="checkedItems['+p.id+']=this.checked;render()"> '+p.name+' — <b>'+p.results[s.id].unit_price.toFixed(2)+' €/'+p.results[s.id].unit+'</b> ('+p.results[s.id].label+')</label></div>').join('')+'</div>';
       }
-    });
+});
+
     document.getElementById('gsmView').innerHTML=html||'<div class="card">Ajoutez des produits et saisissez leurs prix pour voir la liste optimisée par magasin.</div>';
     return;
   }
