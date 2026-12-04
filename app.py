@@ -168,22 +168,11 @@ function render(){
   document.getElementById('favList').innerHTML=state.favorites.map((f,i)=>'<span class="fav-chip" onclick="addFav('+i+')">+ '+f.label+' <b onclick="delFav(event,'+i+')" style="opacity:.6">×</b></span>').join('');
   document.getElementById('storeBar').innerHTML=state.stores.map(s=>'<span class="store-pill '+(s.active?'':'off')+'" onclick="toggleStore(\''+s.id+'\')">'+s.name+'</span>').join('');
   const act=state.stores.filter(s=>s.active);
-  if(isGsm){
-    let html='';
-    act.forEach(s=>{
-      const wins=state.products.filter(p=>{
-        const vals=act.map(st=>p.results[st.id]?.unit_price).filter(v=>v>0);
-        const minU=vals.length?Math.min(...vals):0;
-        return p.results[s.id]?.unit_price===minU && minU>0;
-      });
-  if(wins.length){
-        html+='<div class="card"><strong>🏪 '+s.name+' ('+wins.length+')</strong>'+wins.map(p=>'<div style="padding:6px 0;border-bottom:1px solid #f1f5f9"><label><input type="checkbox" '+(checkedItems[p.id]?'checked':'')+' onchange="checkedItems['+p.id+']=this.checked;render()"> '+p.name+' — <b>'+p.results[s.id].unit_price.toFixed(2)+' €/'+p.results[s.id].unit+'</b> ('+p.results[s.id].label+')</label></div>').join('')+'</div>';
-      }
-});
-
-    document.getElementById('gsmView').innerHTML=html||'<div class="card">Ajoutez des produits et saisissez leurs prix pour voir la liste optimisée par magasin.</div>';
+    if(isGsm){
+    document.getElementById('gsmView').innerHTML='<div class="card">Basculez sur <b>Vue Tableau (PC)</b> pour gérer vos prix.</div>';
     return;
   }
+
   let th='<tr><th>Produit</th>'+act.map(s=>'<th><span class="badge '+(s.country==='FR'?'badge-fr':'')+'">'+s.country+'</span><br>'+s.name+'</th>').join('')+'<th></th></tr>';
   let rows=state.products.map(p=>{
     const term=p.name.split('(')[0].trim();
