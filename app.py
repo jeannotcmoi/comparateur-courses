@@ -151,43 +151,51 @@ def fetch_all_stores_parallel(label, stores, factor, unit, fmt):
 
     try:
         by_store = {s["id"]: [] for s in stores if s["active"]}
-        url = f"https://openfoodfacts.org{urllib.parse.quote(search_term)}&order_by=-date&size=100"
-        r = requests.get(url, headers=headers, timeout=15)
-        if r.status_code != 200:
-            results["colruyt_cuesmes"] = {"exact": {"label": f"⚠️ HTTP {r.status_code}", "unit_price": 0.01, "unit": unit, "is_alt": False}, "promo": None}
+        p_url = f"https://openfoodfacts.org{urllib.parse.quote(search_term)}&order_by=-price_count&size=8"
+        rp = requests.get(p_url, headers=headers, timeout=10)
+        if rp.status_code != 200:
+            results["colruyt_cuesmes"] = {"exact": {"label": f"⚠️ HTTP {rp.status_code}", "unit_price": 0.01, "unit": unit, "is_alt": False}, "promo": None}
             return results
-        items = r.json().get("items", [])
-        if not items:
-            results["colruyt_cuesmes"] = {"exact": {"label": f"⚠️ 0 reçu ({search_term})", "unit_price": 0.01, "unit": unit, "is_alt": False}, "promo": None}
+        prods = [p for p in rp.json().get("items", []) if p.get("price_count", 0) > 0][:5]
+        if not prods:
+            results["colruyt_cuesmes"] = {"exact": {"label": f"⚠️ 0 produit ({search_term})", "unit_price": 0.01, "unit": unit, "is_alt": False}, "promo": None}
             return results
 
-        for item in items:
-            prod = item.get("product") or {}
-            p_name = item.get("product_name") or prod.get("product_name") or search_term
+        all_items = []
+        for prod in prods:
+            code = prod.get("code", "")
+            if not code:
+                continue
+            p_name = prod.get("product_name") or search_term
             qty_str = prod.get("quantity") or ""
             wf, wu, cond = parse_quantity_to_kg_or_l(qty_str, f"{p_name} {qty_str}")
             if wu == "pièce":
                 wf, wu, cond = factor, unit, parse_quantity_to_kg_or_l("", label)[2]
 
-            loc = item.get("location") or {}
-            osm = (loc.get("osm_name") or "").lower()
-            cc = (loc.get("osm_address_country_code") or "").upper()
-            pv = item.get("price")
-            if not pv or float(pv) <= 0.15:
+            u_prices = f"https://openfoodfacts.org{code}&order_by=-date&size=50"
+            r = requests.get(u_prices, headers=headers, timeout=10)
+            if r.status_code != 200:
                 continue
-            v = float(pv)
-            up = round(v / wf, 2)
-            if not (0.15 <= up <= 150.0):
-                continue
-
-            for s in stores:
-                if not s["active"]:
+            for item in r.json().get("items", []):
+                all_items.append(item)
+                loc = item.get("location") or {}
+                osm = (loc.get("osm_name") or "").lower()
+                cc = (loc.get("osm_address_country_code") or "").upper()
+                pv = item.get("price")
+                if not pv or float(pv) <= 0.15:
                     continue
-                if cc and cc != s["country"]:
+                v = float(pv)
+                up = round(v / wf, 2)
+                if not (0.15 <= up <= 150.0):
                     continue
-                bkw = (s.get("brand_kw") or s["name"].split()[0]).lower().split()[0]
-                if bkw in osm or ("leclerc" in bkw and "leclerc" in osm) or ("bio-planet" in bkw and "bio" in osm):
-                    by_store[s["id"]].append({"cond": f"{cond} ({v:.2f} €)", "unit_price": up, "unit": wu})
+                for s in stores:
+                    if not s["active"]:
+                        continue
+                    if cc and cc != s["country"]:
+                        continue
+                    bkw = (s.get("brand_kw") or s["name"].split()[0]).lower().split()[0]
+                    if bkw in osm or ("leclerc" in bkw and "leclerc" in osm) or ("bio-planet" in bkw and "bio" in osm):
+                        by_store[s["id"]].append({"cond": f"{cond} ({v:.2f} €)", "unit_price": up, "unit": wu})
 
         for sid, variants in by_store.items():
             if not variants:
@@ -203,8 +211,8 @@ def fetch_all_stores_parallel(label, stores, factor, unit, fmt):
             results[sid] = {"exact": {"label": best["cond"] + extra, "unit_price": best["unit_price"], "unit": best["unit"], "is_alt": False}, "promo": None}
 
         if not results:
-            sample = ", ".join(list({((i.get("location") or {}).get("osm_name") or "?") for i in items[:5]}))
-            results["colruyt_cuesmes"] = {"exact": {"label": f"⚠️ {len(items)} prix ({sample[:35]})", "unit_price": 0.01, "unit": unit, "is_alt": False}, "promo": None}
+            sample = ", ".join(list({((i.get("location") or {}).get("osm_name") or "?") for i in all_items[:5]}))
+            results["colruyt_cuesmes"] = {"exact": {"label": f"⚠️ {len(all_items)} prix ({sample[:35]})", "unit_price": 0.01, "unit": unit, "is_alt": False}, "promo": None}
     except Exception as e:
         results["colruyt_cuesmes"] = {"exact": {"label": f"⚠️ Err: {str(e)[:25]}", "unit_price": 0.01, "unit": unit, "is_alt": False}, "promo": None}
     return filter_row_results(results)
