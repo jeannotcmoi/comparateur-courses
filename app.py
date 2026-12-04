@@ -124,23 +124,23 @@ def extract_price_from_web(query, store, factor, unit, fmt="all"):
         return found_variants
 
         try:
-        variants = query_serper(f"{brand_kw} {short_q} prix") or (query_serper(f"site:{domain} {short_q}") if domain else [])
-        if not variants:
-            return None
-        variants.sort(key=lambda x: x["unit_price"])
-
-        if not variants:
-            return None
-        variants.sort(key=lambda x: x["unit_price"])
-        best = variants[0]
-        others = []
-        seen_cond = {best["cond"]}
-        for v in variants[1:]:
-            if v["cond"] not in seen_cond and len(others) < 2:
-                seen_cond.add(v["cond"])
-                others.append(f"{v['cond']} → {v['unit_price']:.2f} €/{v['unit']}")
-        extra_txt = ("<br><span style='color:#64748b;font-size:0.68rem'>Autres : " + " | ".join(others) + "</span>") if others else ""
-        return {"label": best["cond"] + extra_txt, "unit_price": best["unit_price"], "unit": best["unit"], "is_alt": False}
+            variants = query_serper(f"{brand_kw} {short_q} prix") or (query_serper(f"site:{domain} {short_q}") if domain else [])
+            if not variants:
+                return None
+            variants.sort(key=lambda x: x["unit_price"])
+    
+            if not variants:
+                return None
+            variants.sort(key=lambda x: x["unit_price"])
+            best = variants[0]
+            others = []
+            seen_cond = {best["cond"]}
+            for v in variants[1:]:
+                if v["cond"] not in seen_cond and len(others) < 2:
+                    seen_cond.add(v["cond"])
+                    others.append(f"{v['cond']} → {v['unit_price']:.2f} €/{v['unit']}")
+            extra_txt = ("<br><span style='color:#64748b;font-size:0.68rem'>Autres : " + " | ".join(others) + "</span>") if others else ""
+            return {"label": best["cond"] + extra_txt, "unit_price": best["unit_price"], "unit": best["unit"], "is_alt": False}
     except Exception:
         return None
 
