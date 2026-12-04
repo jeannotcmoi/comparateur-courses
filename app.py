@@ -123,10 +123,12 @@ def extract_price_from_web(query, store, factor, unit, fmt="all"):
                     found_variants.append({"cond": f"{cond} ({v:.2f} €)", "unit_price": round(v / uf, 2), "unit": uu})
         return found_variants
 
-    try:
-         variants = query_serper(f"{brand_kw} {short_q} prix")
-         if not variants and domain:
-             variants = query_serper(f"site:{domain} {short_q}")
+        try:
+        variants = query_serper(f"{brand_kw} {short_q} prix") or (query_serper(f"site:{domain} {short_q}") if domain else [])
+        if not variants:
+            return None
+        variants.sort(key=lambda x: x["unit_price"])
+
         if not variants:
             return None
         variants.sort(key=lambda x: x["unit_price"])
