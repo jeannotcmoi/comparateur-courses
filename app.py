@@ -111,86 +111,101 @@ th{background:#f8fafc}.best{background:#dcfce7;font-weight:700}.main-price{displ
 <script>
 let state={stores:[],products:[],favorites:[]},isGsm=false,checkedItems={};
 async function loadState(){
-  const r=await fetch('/api/data');
+  const r=await fetch("/api/data");
   state=await r.json();
   render();
 }
 function toggleMode(){
   isGsm=!isGsm;
-  document.getElementById('pcView').style.display=isGsm?'none':'block';
-  document.getElementById('gsmView').style.display=isGsm?'block':'none';
-  document.getElementById('modeBtn').textContent=isGsm?'💻 Vue Tableau (PC)':'📱 Vue Magasin (GSM)';
+  document.getElementById("pcView").style.display=isGsm?"none":"block";
+  document.getElementById("gsmView").style.display=isGsm?"block":"none";
+  document.getElementById("modeBtn").textContent=isGsm?"💻 Vue Tableau (PC)":"📱 Vue Magasin (GSM)";
   render();
 }
 function exportBackup(){
-  const b=new Blob([JSON.stringify(state,null,2)],{type:'application/json'});
-  const a=document.createElement('a');
+  const b=new Blob([JSON.stringify(state,null,2)],{type:"application/json"});
+  const a=document.createElement("a");
   a.href=URL.createObjectURL(b);
-  a.download='mes_courses_befr.json';
+  a.download="mes_courses_befr.json";
   a.click();
 }
 async function importBackup(e){
   const f=e.target.files[0];if(!f)return;
-  const r=await fetch('/api/import_data',{method:'POST',headers:{'Content-Type':'application/json'},body:await f.text()});
+  const r=await fetch("/api/import_data",{method:"POST",headers:{"Content-Type":"application/json"},body:await f.text()});
   state=await r.json();render();
 }
 async function addFav(i){
   const item=state.favorites[i];
-  const r=await fetch('/api/add_product',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({label:item.label,factor:item.factor,unit:item.unit})});
+  const r=await fetch("/api/add_product",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({label:item.label,factor:item.factor,unit:item.unit})});
   state=await r.json();render();
 }
 async function addDirect(){
-  const l=document.getElementById('prodInput').value.trim();if(!l)return;
-  const r=await fetch('/api/add_product',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({label:l,direct:true,save_fav:true})});
-  state=await r.json();document.getElementById('prodInput').value='';render();
+  const l=document.getElementById("prodInput").value.trim();if(!l)return;
+  const r=await fetch("/api/add_product",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({label:l,direct:true,save_fav:true})});
+  state=await r.json();document.getElementById("prodInput").value="";render();
 }
 async function delFav(e,i){
   e.stopPropagation();
-  const r=await fetch('/api/del_fav',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({idx:i})});
+  const r=await fetch("/api/del_fav",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({idx:i})});
   state=await r.json();render();
 }
 async function delProd(id){
-  const r=await fetch('/api/del_prod',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id})});
+  const r=await fetch("/api/del_prod",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({id})});
   state=await r.json();render();
 }
 async function toggleStore(id){
-  const r=await fetch('/api/toggle_store',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id})});
+  const r=await fetch("/api/toggle_store",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({id})});
   state=await r.json();render();
 }
-
-async function editPrice(pid,sid,storeName,prodName){
-  const raw=prompt(storeName + ' - ' + prodName + ' : Entrez le prix paye (ex: 2.49) ou prix + format (ex: 4.80 6x33cl)');
+async function editPrice(pid,sid){
+  const p=state.products.find(x=>x.id===pid);
+  const s=state.stores.find(x=>x.id===sid);
+  const raw=prompt(`${s.name} - ${p.name} : Prix paye (ex: 2.49) ou prix + format (ex: 4.80 6x33cl)`);
   if(raw===null||!raw.trim())return;
-  const r=await fetch('/api/edit_price',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({pid:pid,sid:sid,raw:raw.trim()})});
+  const r=await fetch("/api/edit_price",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({pid,sid,raw:raw.trim()})});
   state=await r.json();render();
 }
 function render(){
-  document.getElementById('favList').innerHTML=state.favorites.map((f,i)=>'<span class="fav-chip" onclick="addFav('+i+')">+ '+f.label+' <b onclick="delFav(event,'+i+')" style="opacity:.6">×</b></span>').join('');
-  document.getElementById('storeBar').innerHTML=state.stores.map(s=>'<span class="store-pill '+(s.active?'':'off')+'" onclick="toggleStore(\''+s.id+'\')">'+s.name+'</span>').join('');
+  document.getElementById("favList").innerHTML=state.favorites.map((f,i)=>
+    `<span class="fav-chip" onclick="addFav(${i})">+ ${f.label} <b onclick="delFav(event,${i})" style="opacity:.6">×</b></span>`
+  ).join("");
+  document.getElementById("storeBar").innerHTML=state.stores.map(s=>
+    `<span class="store-pill ${s.active?"":"off"}" onclick="toggleStore('${s.id}')">${s.name}</span>`
+  ).join("");
   const act=state.stores.filter(s=>s.active);
   if(isGsm){
-    document.getElementById('gsmView').innerHTML='<div class="card">Basculez sur <b>Vue Tableau (PC)</b> pour gérer vos prix.</div>';
+    let html="";
+    act.forEach(s=>{
+      const wins=state.products.filter(p=>{
+        const vals=act.map(st=>p.results[st.id]?.unit_price).filter(v=>v>0);
+        const minU=vals.length?Math.min(...vals):0;
+        return p.results[s.id]?.unit_price===minU && minU>0;
+      });
+      if(wins.length){
+        html+=`<div class="card"><strong>🏪 ${s.name} (${wins.length})</strong>`+wins.map(p=>
+          `<div style="padding:6px 0;border-bottom:1px solid #f1f5f9"><label><input type="checkbox" ${checkedItems[p.id]?"checked":""} onchange="checkedItems[${p.id}]=this.checked;render()"> ${p.name} — <b>${p.results[s.id].unit_price.toFixed(2)} €/${p.results[s.id].unit}</b> (${p.results[s.id].label})</label></div>`
+        ).join("")+`</div>`;
+      }
+    });
+    document.getElementById("gsmView").innerHTML=html||`<div class="card">Ajoutez des produits et saisissez leurs prix pour voir la liste par magasin.</div>`;
     return;
   }
-  let th='<tr><th>Produit</th>'+act.map(s=>'<th><span class="badge '+(s.country==='FR'?'badge-fr':'')+'">'+s.country+'</span><br>'+s.name+'</th>').join('')+'<th></th></tr>';
+  let th=`<tr><th>Produit</th>`+act.map(s=>`<th><span class="badge ${s.country==="FR"?"badge-fr":""}">${s.country}</span><br>${s.name}</th>`).join("")+`<th></th></tr>`;
   let rows=state.products.map(p=>{
-    const term=p.name.split('(')[0].trim();
+    const term=p.name.split("(")[0].trim();
     const vals=act.map(s=>p.results[s.id]?.unit_price).filter(v=>v>0);
     const minU=vals.length?Math.min(...vals):0;
     const cells=act.map(s=>{
       const ex=p.results[s.id],isB=(ex&&ex.unit_price>0&&ex.unit_price===minU);
-      const baseUrl=s.search_url||('https://google.com(s.name+' '));
-      const link='<a class="link-btn" href="'+baseUrl+encodeURIComponent(term)+'" target="_blank" rel="noopener">🔍 Catalogue</a>';
-      const edit='<button type="button" class="link-btn" onclick="editPrice('+p.id+',\''+s.id+'\',\''+s.name.replace(/'/g,"")+'\',\''+p.name.replace(/'/g,"")+'\')">✏️</button>';
-      const c=ex?'<span class="prod-label">'+ex.label+'</span><span class="main-price">'+ex.unit_price.toFixed(2)+' €/'+ex.unit+'</span>':'<span style="color:#94a3b8">-</span>';
-      return '<td class="'+(isB?'best':'')+'">'+c+'<div>'+link+edit+'</div></td>';
-    }).join('');
-    return '<tr><td><b>'+p.name+'</b></td>'+cells+'<td><button class="btn" style="background:#dc2626;color:#fff;padding:4px 8px" onclick="delProd('+p.id+')">×</button></td></tr>';
-  }).join('');
-  document.getElementById('compTable').innerHTML=th+(rows||'<tr><td colspan="'+(act.length+2)+'" style="padding:20px;color:#64748b">Cliquez sur un produit ci-dessus.</td></tr>');
+      const baseUrl=s.search_url||("https://google.com"+encodeURIComponent(s.name+" "));
+      const c=ex?`<span class="prod-label">${ex.label}</span><span class="main-price">${ex.unit_price.toFixed(2)} €/${ex.unit}</span>`:`<span style="color:#94a3b8">-</span>`;
+      return `<td class="${isB?"best":""}">${c}<div><a class="link-btn" href="${baseUrl+encodeURIComponent(term)}" target="_blank" rel="noopener">🔍 Catalogue</a><button type="button" class="link-btn" onclick="editPrice(${p.id},'${s.id}')">✏️</button></div></td>`;
+    }).join("");
+    return `<tr><td><b>${p.name}</b></td>${cells}<td><button class="btn" style="background:#dc2626;color:#fff;padding:4px 8px" onclick="delProd(${p.id})">×</button></td></tr>`;
+  }).join("");
+  document.getElementById("compTable").innerHTML=th+(rows||`<tr><td colspan="${act.length+2}" style="padding:20px;color:#64748b">Cliquez sur un produit ci-dessus pour commencer.</td></tr>`);
 }
 loadState();
-
 </script>
 </body>
 </html>"""
