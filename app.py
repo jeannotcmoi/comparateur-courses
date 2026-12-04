@@ -124,9 +124,9 @@ def extract_price_from_web(query, store, factor, unit, fmt="all"):
         return found_variants
 
     try:
-        variants = query_serper(f"site:{domain} {short_q}" if domain else f"{brand_kw} {short_q} prix")
-        if not variants:
-            variants = query_serper(f"{brand_kw} {short_q} prix")
+         variants = query_serper(f"{brand_kw} {short_q} prix")
+         if not variants and domain:
+         variants = query_serper(f"site:{domain} {short_q}")
         if not variants:
             return None
         variants.sort(key=lambda x: x["unit_price"])
