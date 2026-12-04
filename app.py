@@ -197,10 +197,22 @@ function render(){
     const minU=vals.length?Math.min(...vals):0;
     const cells=act.map(s=>{
       const ex=p.results[s.id],isB=(ex&&ex.unit_price>0&&ex.unit_price===minU);
-      const baseUrl=s.search_url||("https://google.com"+encodeURIComponent(s.name+" "));
+        const urls={
+        colruyt_cuesmes:"https://collectandgo.be",
+        delhaize_frameries:"https://delhaize.be",
+        bioplanet_mons:"https://bioplanet.be",
+        carrefour_be:"https://carrefour.be",
+        intermarche_be:"https://intermarche.be",
+        match_bavay:"https://supermarchesmatch.fr",
+        carrefour_bavay:"https://carrefour.fr",
+        leclerc_feignies:"https://e.leclerc",
+        biocoop_maubeuge:"https://biocoop.fr"
+      };
+      const targetUrl=(urls[s.id]||"https://google.com")+encodeURIComponent(term);
       const c=ex?`<span class="prod-label">${ex.label}</span><span class="main-price">${ex.unit_price.toFixed(2)} €/${ex.unit}</span>`:`<span style="color:#94a3b8">-</span>`;
-      return `<td class="${isB?"best":""}">${c}<div><a class="link-btn" href="${baseUrl+encodeURIComponent(term)}" target="_blank" rel="noopener">🔍 Catalogue</a><button type="button" class="link-btn" onclick="editPrice(${p.id},'${s.id}')">✏️</button></div></td>`;
+      return `<td class="${isB?"best":""}">${c}<div><button type="button" class="link-btn" onclick="window.open('${targetUrl}','_blank')">🔍 Catalogue</button><button type="button" class="link-btn" onclick="editPrice(${p.id},'${s.id}')">✏️</button></div></td>`;
     }).join("");
+
     return `<tr><td><b>${p.name}</b></td>${cells}<td><button class="btn" style="background:#dc2626;color:#fff;padding:4px 8px" onclick="delProd(${p.id})">×</button></td></tr>`;
   }).join("");
   document.getElementById("compTable").innerHTML=th+(rows||`<tr><td colspan="${act.length+2}" style="padding:20px;color:#64748b">Cliquez sur un produit ci-dessus pour commencer.</td></tr>`);
