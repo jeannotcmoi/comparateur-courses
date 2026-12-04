@@ -144,41 +144,44 @@ def filter_row_results(results):
 
 def fetch_all_stores_parallel(label, stores, factor, unit, fmt):
     base_name = re.sub(r'\([^)]*\)', '', label).strip()
-    clean_words = [w for w in re.sub(r'[-]', ' ', base_name).split() if len(w) >= 3 and not re.match(r'^\d+(?:[.,]\d+)?(ml|g|l|kg|cl)?$', w, re.I)]
-    search_term = " ".join(clean_words[:2])
+    clean_words = [w for w in re.sub(r'[-]', ' ', base_name).split() if len(w) >= 3 and w.lower() not in {"original", "demi", "écrémé", "vierge", "extra", "moulu", "pepper", "salt", "repair", "protect"} and not re.match(r'^\d+(?:[.,]\d+)?(ml|g|l|kg|cl)?$', w, re.I)]
+    search_term = clean_words[0] if clean_words else base_name.split()[0]
     headers = {"User-Agent": "ComparateurCoursesBEFR/1.0"}
     results = {}
 
     try:
         by_store = {s["id"]: [] for s in stores if s["active"]}
-        for cc in ["BE", "FR"]:
-            url = f"https://openfoodfacts.org{urllib.parse.quote(search_term)}&location_osm_address_country_code={cc}&order_by=-date&size=60"
-            r = requests.get(url, headers=headers, timeout=12)
-            if r.status_code != 200:
+        url = f"https://openfoodfacts.org{urllib.parse.quote(search_term)}&order_by=-date&size=100"
+        r = requests.get(url, headers=headers, timeout=12)
+        if r.status_code != 200:
+            return results
+        for item in r.json().get("items", []):
+            prod = item.get("product") or {}
+            p_name = item.get("product_name") or prod.get("product_name") or search_term
+            qty_str = prod.get("quantity") or ""
+            wf, wu, cond = parse_quantity_to_kg_or_l(qty_str, f"{p_name} {qty_str}")
+            if wu == "pièce":
+                wf, wu, cond = factor, unit, parse_quantity_to_kg_or_l("", label)[2]
+
+            loc = item.get("location") or {}
+            osm = (loc.get("osm_name") or "").lower()
+            cc = (loc.get("osm_address_country_code") or "").upper()
+            pv = item.get("price")
+            if not pv or float(pv) <= 0.15:
                 continue
-            for item in r.json().get("items", []):
-                prod = item.get("product") or {}
-                p_name = item.get("product_name") or prod.get("product_name") or search_term
-                qty_str = prod.get("quantity") or ""
-                wf, wu, cond = parse_quantity_to_kg_or_l(qty_str, f"{p_name} {qty_str}")
-                if wu == "pièce":
-                    wf, wu, cond = factor, unit, parse_quantity_to_kg_or_l("", label)[2]
+            v = float(pv)
+            up = round(v / wf, 2)
+            if not (0.15 <= up <= 150.0):
+                continue
 
-                osm = ((item.get("location") or {}).get("osm_name") or "").lower()
-                pv = item.get("price")
-                if not pv or float(pv) <= 0.15:
+            for s in stores:
+                if not s["active"]:
                     continue
-                v = float(pv)
-                up = round(v / wf, 2)
-                if not (0.15 <= up <= 150.0):
+                if cc and cc != s["country"]:
                     continue
-
-                for s in stores:
-                    if not s["active"] or s["country"] != cc:
-                        continue
-                    bkw = (s.get("brand_kw") or s["name"].split()[0]).lower().split()[0]
-                    if bkw in osm or ("leclerc" in bkw and "leclerc" in osm) or ("bio-planet" in bkw and "bio" in osm):
-                        by_store[s["id"]].append({"cond": f"{cond} ({v:.2f} €)", "unit_price": up, "unit": wu})
+                bkw = (s.get("brand_kw") or s["name"].split()[0]).lower().split()[0]
+                if bkw in osm or ("leclerc" in bkw and "leclerc" in osm) or ("bio-planet" in bkw and "bio" in osm):
+                    by_store[s["id"]].append({"cond": f"{cond} ({v:.2f} €)", "unit_price": up, "unit": wu})
 
         for sid, variants in by_store.items():
             if not variants:
@@ -195,6 +198,7 @@ def fetch_all_stores_parallel(label, stores, factor, unit, fmt):
     except Exception:
         pass
     return filter_row_results(results)
+
 
 HTML_PAGE = """<!DOCTYPE html>
 <html lang="fr"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
