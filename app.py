@@ -141,7 +141,7 @@ def extract_price_from_web(query, store, factor, unit, fmt="all"):
                     others.append(f"{v['cond']} → {v['unit_price']:.2f} €/{v['unit']}")
             extra_txt = ("<br><span style='color:#64748b;font-size:0.68rem'>Autres : " + " | ".join(others) + "</span>") if others else ""
             return {"label": best["cond"] + extra_txt, "unit_price": best["unit_price"], "unit": best["unit"], "is_alt": False}
-    except Exception:
+        except Exception:
         return None
 
 def filter_row_results(results):
