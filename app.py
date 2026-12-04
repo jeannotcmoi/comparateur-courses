@@ -143,15 +143,56 @@ def filter_row_results(results):
     return results
 
 def fetch_all_stores_parallel(label, stores, factor, unit, fmt):
+    base_name = re.sub(r'\([^)]*\)', '', label).strip()
+    clean_words = [w for w in re.sub(r'[-]', ' ', base_name).split() if len(w) >= 3 and not re.match(r'^\d+(?:[.,]\d+)?(ml|g|l|kg|cl)?$', w, re.I)]
+    search_term = " ".join(clean_words[:3])
+    headers = {"User-Agent": "ComparateurCoursesBEFR/1.0"}
     results = {}
-    with ThreadPoolExecutor(max_workers=3) as ex:
-        futs = {ex.submit(extract_price_from_web, label, s, factor, unit, fmt): s for s in stores if s["active"]}
-        for f, s in futs.items():
-            try:
-                res = f.result()
-                if res: results[s["id"]] = {"exact": res, "promo": None}
-            except Exception: pass
+
+    try:
+        r_off = requests.get(f"https://openfoodfacts.org{urllib.parse.quote(search_term)}&search_simple=1&action=process&json=1&page_size=6", headers=headers, timeout=8)
+        products = r_off.json().get("products", []) if r_off.status_code == 200 else []
+        by_store = {s["id"]: [] for s in stores if s["active"]}
+
+        for prod in products[:5]:
+            code = prod.get("code", "")
+            if not code: continue
+            p_name = prod.get("product_name_fr") or prod.get("product_name") or search_term
+            qty_str = prod.get("quantity") or ""
+            wf, wu, cond = parse_quantity_to_kg_or_l(qty_str, f"{p_name} {qty_str}")
+            if wu == "pièce": wf, wu, cond = factor, unit, parse_quantity_to_kg_or_l("", label)[2]
+
+            for cc in ["BE", "FR"]:
+                r_pr = requests.get(f"https://openfoodfacts.org{code}&location_osm_address_country_code={cc}&order_by=-date&size=30", headers=headers, timeout=8)
+                if r_pr.status_code != 200: continue
+                for item in r_pr.json().get("items", []):
+                    osm = ((item.get("location") or {}).get("osm_name") or "").lower()
+                    pv = item.get("price")
+                    if not pv or float(pv) <= 0.15: continue
+                    v = float(pv)
+                    up = round(v / wf, 2)
+                    if not (0.15 <= up <= 150.0): continue
+                    for s in stores:
+                        if not s["active"] or s["country"] != cc: continue
+                        bkw = (s.get("brand_kw") or s["name"].split()[0]).lower().split()[0]
+                        if bkw in osm or (bkw == "e.leclerc" and "leclerc" in osm):
+                            by_store[s["id"]].append({"cond": f"{cond} ({v:.2f} €)", "unit_price": up, "unit": wu})
+
+        for sid, variants in by_store.items():
+            if not variants: continue
+            variants.sort(key=lambda x: x["unit_price"])
+            best = variants[0]
+            others, seen = [], {best["cond"]}
+            for v in variants[1:]:
+                if v["cond"] not in seen and len(others) < 2:
+                    seen.add(v["cond"])
+                    others.append(f"{v['cond']} → {v['unit_price']:.2f} €/{v['unit']}")
+            extra = ("<br><span style='color:#64748b;font-size:0.68rem'>Autres : " + " | ".join(others) + "</span>") if others else ""
+            results[sid] = {"exact": {"label": best["cond"] + extra, "unit_price": best["unit_price"], "unit": best["unit"], "is_alt": False}, "promo": None}
+    except Exception:
+        pass
     return filter_row_results(results)
+
 
 HTML_PAGE = """<!DOCTYPE html>
 <html lang="fr"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
