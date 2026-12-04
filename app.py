@@ -142,7 +142,7 @@ def extract_price_from_web(query, store, factor, unit, fmt="all"):
             extra_txt = ("<br><span style='color:#64748b;font-size:0.68rem'>Autres : " + " | ".join(others) + "</span>") if others else ""
             return {"label": best["cond"] + extra_txt, "unit_price": best["unit_price"], "unit": best["unit"], "is_alt": False}
         except Exception:
-        return None
+            return None
 
 def filter_row_results(results):
     norms = sorted([v["exact"]["unit_price"] for v in results.values() if v["exact"]["unit_price"] > 0 and not v["exact"].get("is_alt")])
