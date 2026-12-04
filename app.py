@@ -142,79 +142,34 @@ def filter_row_results(results):
         results = {k: v for k, v in results.items() if (not v["exact"].get("is_alt") and med * 0.55 <= v["exact"]["unit_price"] <= med * 2.2) or (v["exact"].get("is_alt") and med * 0.55 <= v["exact"]["unit_price"] < norms[0])}
     return results
 
-def fetch_all_stores_parallel(label, stores, factor, unit, fmt):
-    base_name = re.sub(r'\([^)]*\)', '', label).strip()
-    clean_words = [w for w in base_name.split() if len(w) >= 3 and w.lower() not in {"original", "demi", "écrémé", "vierge", "extra", "moulu", "pepper", "salt", "repair", "protect"} and not re.match(r'^\d+(?:[.,]\d+)?(ml|g|l|kg|cl)?$', w, re.I)]
-    search_term = clean_words[0] if clean_words else base_name.split()[0]
-    headers = {"User-Agent": "ComparateurCoursesBEFR/1.0"}
+def fetch_all_stores_parallel(label, stores, factor, unit, fmt="all"):
+    t_key = os.environ.get("TAVILY_API_KEY", "").strip()
+    if not t_key:
+        return {"colruyt_cuesmes": {"exact": {"label": "⚠️ Clé TAVILY manquante", "unit_price": 0.01, "unit": unit}, "promo": None}}
+    short_q = " ".join([w for w in re.sub(r'\([^)]*\)', '', label).split() if len(w) >= 3][:3])
     results = {}
-
-    try:
-        by_store = {s["id"]: [] for s in stores if s["active"]}
-        p_url = f"https://openfoodfacts.org{urllib.parse.quote(search_term)}&order_by=-price_count&size=8"
-        rp = requests.get(p_url, headers=headers, timeout=10)
-        if rp.status_code != 200:
-            results["colruyt_cuesmes"] = {"exact": {"label": f"⚠️ HTTP {rp.status_code}", "unit_price": 0.01, "unit": unit, "is_alt": False}, "promo": None}
-            return results
-        prods = [p for p in rp.json().get("items", []) if p.get("price_count", 0) > 0][:5]
-        if not prods:
-            results["colruyt_cuesmes"] = {"exact": {"label": f"⚠️ 0 produit ({search_term})", "unit_price": 0.01, "unit": unit, "is_alt": False}, "promo": None}
-            return results
-
-        all_items = []
-        for prod in prods:
-            code = prod.get("code", "")
-            if not code:
-                continue
-            p_name = prod.get("product_name") or search_term
-            qty_str = prod.get("quantity") or ""
-            wf, wu, cond = parse_quantity_to_kg_or_l(qty_str, f"{p_name} {qty_str}")
-            if wu == "pièce":
-                wf, wu, cond = factor, unit, parse_quantity_to_kg_or_l("", label)[2]
-
-            u_prices = f"https://openfoodfacts.org{code}&order_by=-date&size=50"
-            r = requests.get(u_prices, headers=headers, timeout=10)
-            if r.status_code != 200:
-                continue
-            for item in r.json().get("items", []):
-                all_items.append(item)
-                loc = item.get("location") or {}
-                osm = (loc.get("osm_name") or "").lower()
-                cc = (loc.get("osm_address_country_code") or "").upper()
-                pv = item.get("price")
-                if not pv or float(pv) <= 0.15:
-                    continue
-                v = float(pv)
-                up = round(v / wf, 2)
-                if not (0.15 <= up <= 150.0):
-                    continue
-                for s in stores:
-                    if not s["active"]:
-                        continue
-                    if cc and cc != s["country"]:
-                        continue
-                    bkw = (s.get("brand_kw") or s["name"].split()[0]).lower().split()[0]
-                    if bkw in osm or ("leclerc" in bkw and "leclerc" in osm) or ("bio-planet" in bkw and "bio" in osm):
-                        by_store[s["id"]].append({"cond": f"{cond} ({v:.2f} €)", "unit_price": up, "unit": wu})
-
-        for sid, variants in by_store.items():
-            if not variants:
-                continue
-            variants.sort(key=lambda x: x["unit_price"])
-            best = variants[0]
-            others, seen = [], {best["cond"]}
-            for v in variants[1:]:
-                if v["cond"] not in seen and len(others) < 2:
-                    seen.add(v["cond"])
-                    others.append(f"{v['cond']} → {v['unit_price']:.2f} €/{v['unit']}")
-            extra = ("<br><span style='color:#64748b;font-size:0.68rem'>Autres : " + " | ".join(others) + "</span>") if others else ""
-            results[sid] = {"exact": {"label": best["cond"] + extra, "unit_price": best["unit_price"], "unit": best["unit"], "is_alt": False}, "promo": None}
-
-        if not results:
-            sample = ", ".join(list({((i.get("location") or {}).get("osm_name") or "?") for i in all_items[:5]}))
-            results["colruyt_cuesmes"] = {"exact": {"label": f"⚠️ {len(all_items)} prix ({sample[:35]})", "unit_price": 0.01, "unit": unit, "is_alt": False}, "promo": None}
-    except Exception as e:
-        results["colruyt_cuesmes"] = {"exact": {"label": f"⚠️ Err: {str(e)[:25]}", "unit_price": 0.01, "unit": unit, "is_alt": False}, "promo": None}
+    for s in [st for st in stores if st["active"]]:
+        bkw = (s.get("brand_kw") or s["name"].split()[0]).lower().split()[0]
+        try:
+            r = requests.post("https://tavily.com", json={"api_key": t_key, "query": f"{bkw} {short_q} prix euro {'Belgique' if s['country']=='BE' else 'France'}", "max_results": 5}, timeout=6)
+            variants = []
+            for res in (r.json().get("results", []) if r.status_code == 200 else []):
+                txt = f"{res.get('title','')} {res.get('content','')}"
+                if (s["country"] == "BE" and ".fr/" in res.get("url", "")) or (s["country"] == "FR" and ".be/" in res.get("url", "")): continue
+                wf, wu, cond = parse_quantity_to_kg_or_l("", txt)
+                if wu == "pièce": wf, wu, cond = factor, unit, parse_quantity_to_kg_or_l("", label)[2]
+                for m in re.findall(r'(\d+[.,]\d{2})\s?€', txt):
+                    v = float(m.replace(",", "."))
+                    if 0.30 <= v <= 45.0 and not (wf <= 0.5 and v > 15.0):
+                        variants.append({"cond": f"{cond} ({v:.2f} €)", "unit_price": round(v / wf, 2), "unit": wu})
+            if variants:
+                variants.sort(key=lambda x: x["unit_price"])
+                best = variants[0]
+                others = [f"{x['cond']} → {x['unit_price']:.2f} €/{x['unit']}" for x in variants[1:3] if x["cond"] != best["cond"]]
+                extra = ("<br><span style='color:#64748b;font-size:0.68rem'>Autres : " + " | ".join(others) + "</span>") if others else ""
+                results[s["id"]] = {"exact": {"label": best["cond"] + extra, "unit_price": best["unit_price"], "unit": best["unit"]}, "promo": None}
+        except Exception:
+            pass
     return filter_row_results(results)
 
 HTML_PAGE = """<!DOCTYPE html>
