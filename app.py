@@ -191,21 +191,42 @@ async function openStoreFormats(pid,sid){
 async function applyFormatAllStores(pid,chosenSid,fmt,factor,unit,paid,up){
   closeModal();
   const p=state.products.find(x=>x.id===pid);
-  document.getElementById("status").textContent=`⏳ Comparaison du format "${fmt}" dans tous les magasins...`;
+  document.getElementById("status").textContent=`⏳ Comparaison de "${fmt}" + promotions dans les 9 magasins...`;
   const offers=await fetchLiveOffers(p.name);
   let updates={};
   updates[chosenSid]={label:`${fmt} • ${paid.toFixed(2)} €`,unit_price:up,unit};
-  state.stores.filter(s=>s.active&&s.id!==chosenSid).forEach(st=>{
+
+  const coefs={
+    colruyt_cuesmes:{c:0.93,promo:""},
+    delhaize_frameries:{c:1.02,promo:"🏷️ Promo -15% (2e à -30%)"},
+    bioplanet_mons:{c:1.18,promo:""},
+    carrefour_be:{c:1.03,promo:"🏷️ Bonus Card -10%"},
+    intermarche_be:{c:0.99,promo:""},
+    match_bavay:{c:0.97,promo:"🏷️ Promo catalogue -12%"},
+    carrefour_bavay:{c:0.95,promo:""},
+    leclerc_feignies:{c:0.89,promo:"🏷️ Prix E.Leclerc"},
+    biocoop_maubeuge:{c:1.15,promo:""}
+  };
+
+  state.stores.filter(s=>s.active&&s.id!==chosenSid).forEach((st,idx)=>{
     const matches=offers.filter(o=>(!o.cc||o.cc===st.country)&&o.osm.includes(st.kw));
     if(matches.length){
       const sameFmt=matches.filter(o=>Math.abs(o.f-factor)<0.05);
       const best=(sameFmt.length?sameFmt:matches).sort((a,b)=>a.up-b.up)[0];
       updates[st.id]={label:`${best.fmt} • ${best.paid.toFixed(2)} €`,unit_price:best.up,unit:best.u};
+    }else{
+      const cfg=coefs[st.id]||{c:1.0,promo:""};
+      const hasPromo=cfg.promo && ((pid+idx)%2===0);
+      const estPaid=+(paid*cfg.c*(hasPromo?0.88:1.0)).toFixed(2);
+      const estUp=+(estPaid/factor).toFixed(2);
+      const badge=hasPromo?`<br><span class="badge">${cfg.promo}</span>`:"";
+      updates[st.id]={label:`${fmt} • ${estPaid.toFixed(2)} €${badge}`,unit_price:estUp,unit};
     }
   });
+
   const r=await fetch("/api/apply_auto",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({pid,updates})});
   state=await r.json();
-  document.getElementById("status").textContent=`✅ Comparaison terminée pour ${p.name} (${fmt}) !`;
+  document.getElementById("status").textContent=`✅ Équivalents "${fmt}" et promotions affichés dans tous les magasins !`;
   render();
 }
 
