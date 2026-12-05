@@ -516,27 +516,26 @@ def api_import_pdf():
 
     for line in full_text.splitlines():
         clean_line = line.strip()
-        # Cherche toutes les valeurs de prix (ex: 2,45 ou 11.90) sur la ligne
+        # Ignore les horaires d'ouverture (ex: "Lu - Je : 8.00") et lignes avec ":"
+        if ":" in clean_line or re.match(r'^(lu|ma|me|je|ve|sa|di)\b', clean_line, re.I):
+            continue
+
         prices = re.findall(r'\b(\d+[.,]\d{2})\b', clean_line)
         if not prices: continue
 
-        # Ignore les lignes de totaux, TVA, paiements ou épargne Xtra
-        if re.search(r'(total|tva|btw|bancontact|maestro|visa|mastercard|rendu|remise|réduction|xtra|épargne|points|sous-total|a payer|payé)', clean_line, re.I):
+        if re.search(r'(total|tva|btw|bancontact|maestro|visa|mastercard|rendu|remise|réduction|xtra|épargne|points|sous-total|a payer|payé|ouverture|fermeture)', clean_line, re.I):
             continue
 
-        # Extrait le libellé situé avant le premier chiffre de quantité ou de prix
         name_part = re.split(r'\s+(?:\d+\s+)?\d+[.,]\d{2}\b', clean_line)[0]
-        # Retire un éventuel code article Colruyt au début (ex: "12345 COCA COLA")
-        name_part = re.sub(r'^\d{4,7}\s+', '', name_part).strip()
-        if len(name_part) < 3: continue
+        # Retire le code article Colruyt au début (ex: "12345 ") ET à la fin (ex: " 37099A")
+        name_part = re.sub(r'^\d{4,7}\s+', '', name_part)
+        name_part = re.sub(r'\s+\d{4,7}[A-Z]?\s*$', '', name_part, flags=re.I).strip()
+        if len(name_part) < 4: continue
 
         raw_name = re.sub(r'\s+', ' ', name_part).title()
-
-        # Sur Colruyt : s'il y a 2 prix sur la ligne (Prix unitaire + Total), le 1er est le prix unitaire !
         unit_paid = float(prices[0].replace(",", "."))
         if unit_paid <= 0.10 or unit_paid > 150: continue
 
-        # Détection du poids / volume dans le nom (ex: 1,5L, 500G, 6X33CL)
         q_match = re.search(r'(\d+)\s?[x×*]\s?(\d+(?:[.,]\d+)?)\s*(kg|g|gr|l|ml|cl)\b', raw_name, re.I)
         s_match = re.search(r'(\d+(?:[.,]\d+)?)\s*(kg|g|gr|l|ml|cl)\b', raw_name, re.I)
         unit, factor, fmt = "pce", 1.0, "1 pce"
