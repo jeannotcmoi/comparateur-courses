@@ -148,7 +148,7 @@ async function fetchLiveOffers(prodName){
   if(cachePrices[prodName])return cachePrices[prodName];
   let offers=[];
   try{
-    const offUrl="https://openfoodfacts.org"+encodeURIComponent(prodName)+"&search_simple=1&action=process&json=1&page_size=15&fields=code,product_name,brands,quantity";
+    const offUrl="https://"+"world.openfoodfacts.org"+"/cgi/search.pl?search_terms="+encodeURIComponent(prodName)+"&search_simple=1&action=process&json=1&page_size=15&fields=code,product_name,brands,quantity";
     const rOff=await fetch(offUrl);
     const dOff=await rOff.json();
     const codesMap={};
@@ -161,7 +161,7 @@ async function fetchLiveOffers(prodName){
     });
     const codes=Object.keys(codesMap).slice(0,10);
     if(codes.length){
-      const base="https://openfoodfacts.org";
+      const base="https://"+"prices.openfoodfacts.org"+"/api/v1";
       const rpr=await fetch(base+"/prices?product_code__in="+codes.join(",")+"&order_by=-date&size=80");
       const dpr=await rpr.json();
       for(const it of (dpr.items||[])){
