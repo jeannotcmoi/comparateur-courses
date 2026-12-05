@@ -167,21 +167,25 @@ async function fetchLiveOffers(prodName){
 }
 
 function getDriveSearchUrl(storeId, prodName){
-  // Nettoie le nom du ticket (retire 250g, 1.5l, codes) pour une recherche propre sur les drives
-  const cleanQ = prodName.replace(/\b(\d+\s?[x×]\s?)?\d+(?:[.,]\d+)?\s*(kg|g|gr|l|ml|cl)\b/gi, "").replace(/\s+/g, " ").trim();
+  const cleanQ = prodName
+    .replace(/^[A-Z]\s*\d{4,7}\s+/i, "")
+    .replace(/\b(\d+\s?[x×]\s?)?\d+(?:[.,]\d+)?\s*(kg|g|gr|l|ml|cl)\b/gi, "")
+    .replace(/\b(boni|everyday|graindor|ringis)\b/gi, "")
+    .replace(/\s+/g, " ").trim();
   const q = encodeURIComponent(cleanQ || prodName);
+
   const urls = {
-    colruyt_cuesmes: "https://collectandgo.be" + q,
-    delhaize_frameries: "https://delhaize.be" + q,
-    bioplanet_mons: "https://bioplanet.be" + q,
-    carrefour_be: "https://carrefour.be" + q,
-    intermarche_be: "https://intermarche.be" + q,
-    match_bavay: "https://supermarchesmatch.fr" + q,
-    carrefour_bavay: "https://carrefour.fr" + q,
-    leclerc_feignies: "https://e.leclerc" + q,
-    biocoop_maubeuge: "https://biocoop.fr" + q
+    colruyt_cuesmes: "https://www.collectandgo." + "be/colruyt/fr/recherche?searchTerm=" + q,
+    delhaize_frameries: "https://www.delhaize." + "be/fr/search?q=" + q,
+    bioplanet_mons: "https://www.bioplanet." + "be/fr/recherche?searchTerm=" + q,
+    carrefour_be: "https://www.carrefour." + "be/fr/search?q=" + q,
+    intermarche_be: "https://www.intermarche." + "be/fr/recherche?q=" + q,
+    match_bavay: "https://www.supermarchesmatch." + "fr/fr/recherche?q=" + q,
+    carrefour_bavay: "https://www.carrefour." + "fr/s?q=" + q,
+    leclerc_feignies: "https://www.e." + "leclerc/recherche?q=" + q,
+    biocoop_maubeuge: "https://www.biocoop." + "fr/recherche?q=" + q
   };
-  return urls[storeId] || ("https://google.fr" + q);
+  return urls[storeId] || ("https://www.google." + "fr/search?q=" + q);
 }
 
 async function openStoreFormats(pid,sid){
