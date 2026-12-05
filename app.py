@@ -81,6 +81,7 @@ th{background:#f8fafc}.cell-box{cursor:pointer;border-radius:6px;padding:4px}.ce
     <button class="btn btn-success" onclick="exportBackup()">💾 Sauver</button>
     <label class="btn btn-primary" style="margin:0">📂 Charger<input type="file" accept=".json" style="display:none" onchange="importBackup(event)"></label>
     <button class="btn btn-primary" onclick="openPdfModal()">🧾 Importer Ticket PDF</button>
+    <button class="btn btn-warning" style="background:#d97706;color:#fff" onclick="compareAllAuto()">⚡ Comparer tout (Auto)</button>
   </div>
 </div>
 
@@ -165,6 +166,24 @@ async function fetchLiveOffers(prodName){
   return offers;
 }
 
+function getDriveSearchUrl(storeId, prodName){
+  // Nettoie le nom du ticket (retire 250g, 1.5l, codes) pour une recherche propre sur les drives
+  const cleanQ = prodName.replace(/\b(\d+\s?[x×]\s?)?\d+(?:[.,]\d+)?\s*(kg|g|gr|l|ml|cl)\b/gi, "").replace(/\s+/g, " ").trim();
+  const q = encodeURIComponent(cleanQ || prodName);
+  const urls = {
+    colruyt_cuesmes: "https://collectandgo.be" + q,
+    delhaize_frameries: "https://delhaize.be" + q,
+    bioplanet_mons: "https://bioplanet.be" + q,
+    carrefour_be: "https://carrefour.be" + q,
+    intermarche_be: "https://intermarche.be" + q,
+    match_bavay: "https://supermarchesmatch.fr" + q,
+    carrefour_bavay: "https://carrefour.fr" + q,
+    leclerc_feignies: "https://e.leclerc" + q,
+    biocoop_maubeuge: "https://biocoop.fr" + q
+  };
+  return urls[storeId] || ("https://google.fr" + q);
+}
+
 async function openStoreFormats(pid,sid){
   const p=state.products.find(x=>x.id===pid);
   const s=state.stores.find(x=>x.id===sid);
@@ -180,6 +199,7 @@ async function openStoreFormats(pid,sid){
     return;
   }
 
+  const driveUrl = getDriveSearchUrl(sid, p.name);
   const offers=await fetchLiveOffers(p.name);
   const storeOffers=offers.filter(o=>(!o.cc||o.cc===s.country)&&o.osm.includes(s.kw));
   const countryOffers=offers.filter(o=>(!o.cc||o.cc===s.country));
@@ -192,11 +212,16 @@ async function openStoreFormats(pid,sid){
   });
   let list=Object.values(byKey).sort((a,b)=>a.up-b.up).slice(0,10);
 
-  let html=`<div style="background:#eff6ff;padding:10px;border-radius:8px;border:1px solid #bfdbfe;margin-bottom:12px">
-    <div style="font-size:.82rem;font-weight:700;color:#1e40af;margin-bottom:6px">📌 Saisir un prix vérifié (ticket / drive / folder ${s.name}) :</div>
+  let html=`<div style="margin-bottom:10px;display:flex;justify-content:space-between;align-items:center;background:#f8fafc;padding:8px 10px;border-radius:8px;border:1px solid #e2e8f0">
+    <span style="font-size:.8rem;color:#334155">Vérifier la promo du jour :</span>
+    <a href="${driveUrl}" target="_blank" rel="noopener" class="btn btn-dark" style="text-decoration:none;font-size:.78rem;padding:5px 10px">🔎 Ouvrir le drive ${s.name}</a>
+  </div>`;
+
+  html+=`<div style="background:#eff6ff;padding:10px;border-radius:8px;border:1px solid #bfdbfe;margin-bottom:12px">
+    <div style="font-size:.82rem;font-weight:700;color:#1e40af;margin-bottom:6px">📌 Saisir le prix vu sur ${s.name} :</div>
     <div style="display:flex;gap:6px;flex-wrap:wrap">
-      <input id="manFmt" placeholder="Format (ex: 1,5L ou 6x33cl)" style="width:140px;padding:6px;border:1px solid #cbd5e1;border-radius:6px">
-      <input id="manPaid" type="number" step="0.01" placeholder="Prix € (ex: 2.15)" style="width:110px;padding:6px;border:1px solid #cbd5e1;border-radius:6px">
+      <input id="manFmt" placeholder="Format (ex: 250g, 1.5L)" style="width:140px;padding:6px;border:1px solid #cbd5e1;border-radius:6px">
+      <input id="manPaid" type="number" step="0.01" placeholder="Prix € (ex: 3.49)" style="width:110px;padding:6px;border:1px solid #cbd5e1;border-radius:6px">
       <button class="btn btn-primary" onclick="saveManualPrice(${pid},'${sid}')">Enregistrer</button>
     </div>
   </div>`;
@@ -206,9 +231,46 @@ async function openStoreFormats(pid,sid){
     html+=`<div style="font-size:.8rem;font-weight:600;color:#15803d;margin-bottom:6px">${tag}</div>`;
     html+=list.map(o=>`<div class="opt-row"><div><b>${o.title}</b> (${o.fmt})<br><span style="font-size:.72rem;color:#64748b">Ticket : ${o.paid.toFixed(2)} € • ${o.osm||s.country} (${o.dt})</span></div><div style="display:flex;align-items:center;gap:8px"><b style="color:#15803d">${o.up.toFixed(2)} €/${o.u}</b><button class="btn btn-success" style="padding:5px 10px;font-size:.78rem" onclick="applyRealPrice(${pid},'${sid}','${o.fmt}',${o.paid},${o.up},'${o.u}','${o.code}')">Choisir</button></div></div>`).join("");
   }else{
-    html+=`<div style="padding:10px;background:#f8fafc;border-radius:8px;font-size:.82rem;color:#64748b">Aucun ticket récent trouvé sur Open Prices pour "${p.name}". Utilisez la case bleue ci-dessus pour entrer votre prix exact.</div>`;
+    html+=`<div style="padding:10px;background:#f8fafc;border-radius:8px;font-size:.82rem;color:#64748b">Aucun ticket récent sur Open Prices. Cliquez sur <b>🔎 Ouvrir le drive ${s.name}</b> ci-dessus pour voir le prix exact et l'enregistrer.</div>`;
   }
   document.getElementById("mBody").innerHTML=html;
+}
+
+async function compareAllAuto(){
+  if(!state.products.length)return;
+  const stDiv=document.getElementById("status");
+  const act=state.stores.filter(s=>s.active);
+  let foundTotal=0;
+
+  for(let i=0;i<state.products.length;i++){
+    const p=state.products[i];
+    stDiv.textContent=`⏳ Comparaison automatique en cours (${i+1}/${state.products.length}) : ${p.name}...`;
+    // Nettoie le nom du ticket Colruyt pour maximiser les chances de trouver sur Open Prices
+    const cleanName=p.name.replace(/\b(\d+\s?[x×]\s?)?\d+(?:[.,]\d+)?\s*(kg|g|gr|l|ml|cl)\b/gi,"").replace(/\b(bio|aop|entier|demi-écrémé)\b/gi,"").replace(/\s+/g," ").trim();
+    const offers=await fetchLiveOffers(cleanName||p.name);
+    if(!offers.length)continue;
+
+    let updates={};
+    act.forEach(st=>{
+      // Ne remplace pas un prix déjà importé depuis votre ticket PDF (🧾) ou saisi manuellement (📌)
+      const existing=p.results[st.id];
+      if(existing && (existing.label.includes("🧾") || existing.label.includes("📌")))return;
+
+      const matches=offers.filter(o=>(!o.cc||o.cc===st.country)&&o.osm.includes(st.kw));
+      if(matches.length){
+        const best=matches.sort((a,b)=>b.dt.localeCompare(a.dt))[0];
+        updates[st.id]={label:`✅ ${best.fmt} • ${best.paid.toFixed(2)} €`,unit_price:best.up,paid:best.paid,unit:best.u};
+        foundTotal++;
+      }
+    });
+
+    if(Object.keys(updates).length){
+      const r=await fetch("/api/apply_auto",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({pid:p.id,updates})});
+      state=await r.json();
+      render();
+    }
+  }
+  stDiv.textContent=`✅ Comparaison terminée ! ${foundTotal} prix réels trouvés dans les autres magasins (vos prix tickets 🧾 ont été conservés).`;
 }
 
 async function saveManualPrice(pid,sid){
