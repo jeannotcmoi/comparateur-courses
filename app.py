@@ -148,26 +148,16 @@ async function fetchLiveOffers(prodName){
   if(cachePrices[prodName])return cachePrices[prodName];
   let offers=[];
   try{
-    const base="https://"+"prices.openfoodfacts.org"+"/api/v1";
-    const rp=await fetch(base+"/products?product_name__icontains="+encodeURIComponent(prodName)+"&order_by=-price_count&size=15");
-    const dp=await rp.json();
-    const prods=(dp.items||[]).filter(x=>x.price_count>0).slice(0,8);
-    for(const pr of prods){
-      const qInfo=parseQtyClient(`${pr.product_name||""} ${pr.quantity||""}`);
-      if(!qInfo)continue;
-      const rpr=await fetch(base+"/prices?product_code="+encodeURIComponent(pr.code)+"&order_by=-date&size=30");
-      const dpr=await rpr.json();
-      for(const it of (dpr.items||[])){
-        const pv=parseFloat(it.price);
-        if(!pv||pv<=0.15)continue;
-        const osm=((it.location&&it.location.osm_name)||"").toLowerCase();
-        const cc=((it.location&&it.location.osm_address_country_code)||"").toUpperCase();
-        const dt=(it.date||"").slice(0,10);
-        const up=+(pv/qInfo.f).toFixed(2);
-        if(up<0.15||up>120)continue;
-        offers.push({code:pr.code,title:pr.product_name||prodName,fmt:qInfo.lbl,f:qInfo.f,u:qInfo.u,paid:pv,up,osm,cc,dt});
+    const r=await fetch("/api/search_prices?q="+encodeURIComponent(prodName));
+    const raw=await r.json();
+    raw.forEach(it=>{
+      const qInfo=parseQtyClient(it.qty_txt);
+      if(!qInfo)return;
+      const up=+(it.paid/qInfo.f).toFixed(2);
+      if(up>=0.15 && up<=120){
+        offers.push({...it,fmt:qInfo.lbl,f:qInfo.f,u:qInfo.u,up});
       }
-    }
+    });
   }catch(e){}
   cachePrices[prodName]=offers;
   return offers;
@@ -425,6 +415,43 @@ def api_apply_auto():
         if p["id"] == pid:
             for sid, val in updates.items(): p["results"][sid] = val
     save_data(data); return jsonify(data)
+import urllib.request, urllib.parse
+
+@app.route("/api/search_prices")
+def api_search_prices():
+    q = request.args.get("q", "").strip()
+    if not q: return jsonify([])
+    offers = []
+    try:
+        # 1. Trouver les vrais codes-barres sur Open Food Facts (BE/FR)
+        url_off = "https://world." + "openfoodfacts.org/cgi/search.pl?search_terms=" + urllib.parse.quote(q) + "&search_simple=1&action=process&json=1&page_size=12&fields=code,product_name,brands,quantity"
+        req = urllib.request.Request(url_off, headers={"User-Agent": "ComparateurCoursesBEFR/1.0"})
+        with urllib.request.urlopen(req, timeout=6) as resp:
+            prods = json.loads(resp.read().decode()).get("products", [])
+        
+        # 2. Chercher les vrais prix sur Open Prices pour ces codes-barres
+        for pr in prods[:6]:
+            code = pr.get("code")
+            if not code: continue
+            title = f"{pr.get('brands','')} {pr.get('product_name',q)}".strip()
+            qty_txt = f"{title} {pr.get('quantity','')}"
+            url_pr = "https://prices." + "openfoodfacts.org/api/v1/prices?product_code=" + str(code) + "&order_by=-date&size=15"
+            req2 = urllib.request.Request(url_pr, headers={"User-Agent": "ComparateurCoursesBEFR/1.0"})
+            with urllib.request.urlopen(req2, timeout=5) as resp2:
+                items = json.loads(resp2.read().decode()).get("items", [])
+            for it in items:
+                pv = float(it.get("price") or 0)
+                if pv <= 0.15: continue
+                loc = it.get("location") or {}
+                offers.append({
+                    "code": code, "title": title, "qty_txt": qty_txt,
+                    "paid": pv, "osm": (loc.get("osm_name") or "").lower(),
+                    "cc": (loc.get("osm_address_country_code") or "").upper(),
+                    "dt": (it.get("date") or "")[:10]
+                })
+    except Exception:
+        pass
+    return jsonify(offers)
 
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 10000)))
