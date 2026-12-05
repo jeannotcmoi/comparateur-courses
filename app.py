@@ -314,10 +314,11 @@ function computeShoppingPlan(act){
 
   state.products.forEach(p=>{
     const qty=p.qty||1;
+    const hasWeightUnit=act.some(s=>p.results[s.id]?.unit_price>0 && p.results[s.id]?.unit!=="pce");
     let bestStore=null,bestUnit=Infinity,bestPaid=0;
     act.forEach(s=>{
       const r=p.results[s.id];
-      if(r && r.unit_price>0 && r.unit_price<bestUnit){
+      if(r && r.unit_price>0 && (!hasWeightUnit || r.unit!=="pce") && r.unit_price<bestUnit){
         bestUnit=r.unit_price;
         bestStore=s;
         bestPaid=r.paid||(r.unit_price);
@@ -347,6 +348,7 @@ function computeShoppingPlan(act){
   const activeStops=Object.values(plan).filter(x=>x.items.length>0).sort((a,b)=>(b.refTotal-b.totalPaid)-(a.refTotal-a.totalPaid));
   return{activeStops,grandPaid,grandRef,totalSaving:Math.max(0,grandRef-grandPaid),countedProducts};
 }
+
 function render(){
   document.getElementById("favList").innerHTML=state.favorites.map((f,i)=>`<span class="fav-chip" onclick="addFav(${i})">+ ${f.label} <b onclick="delFav(event,${i})" style="opacity:.6">×</b></span>`).join("");
   document.getElementById("storeBar").innerHTML=state.stores.map(s=>`<span class="store-pill ${s.active?"":"off"}" onclick="toggleStore('${s.id}')">${s.name}</span>`).join("");
@@ -404,17 +406,29 @@ function render(){
   }
 
   let th=`<tr><th>Produit & Qté</th>`+act.map(s=>`<th><span class="badge ${s.country==="FR"?"badge-fr":""}">${s.country}</span><br>${s.name}</th>`).join("")+`<th></th></tr>`;
-  let rows=state.products.map(p=>{
+    let rows=state.products.map(p=>{
     const qty=p.qty||1;
-    const vals=act.map(s=>p.results[s.id]?.unit_price).filter(v=>v>0);
+    const hasWeightUnit=act.some(s=>p.results[s.id]?.unit_price>0 && p.results[s.id]?.unit!=="pce");
+    const vals=act.map(s=>p.results[s.id]).filter(r=>r?.unit_price>0 && (!hasWeightUnit || r?.unit!=="pce")).map(r=>r.unit_price);
     const minU=vals.length?Math.min(...vals):0;
     const cells=act.map(s=>{
-      const ex=p.results[s.id],isB=(ex&&ex.unit_price>0&&ex.unit_price===minU);
+      const ex=p.results[s.id],isB=(ex&&ex.unit_price>0&&(!hasWeightUnit||ex.unit!=="pce")&&ex.unit_price===minU);
       const lineCost=ex&&ex.paid>0?`<span style="display:block;font-size:.72rem;color:#15803d;font-weight:600">Total (${qty}×) : ${(ex.paid*qty).toFixed(2)} €</span>`:"";
       const inner=ex?(ex.unit_price>0?`<span class="prod-label">${ex.label}</span><span class="main-price">${ex.unit_price.toFixed(2)} €/${ex.unit}</span>${lineCost}`:`<span style="color:#94a3b8;font-size:.72rem">${ex.label}</span>`):`<span style="color:#1d4ed8;font-size:.75rem">🔍 Voir formats</span>`;
       return `<td class="${isB?"best":""}" onclick="openStoreFormats(${p.id},'${s.id}')"><div class="cell-box">${inner}</div></td>`;
     }).join("");
-    return `<tr><td><b>${p.name}</b><br><div class="qty-box"><button class="qty-btn" onclick="changeQty(${p.id},-1)">-</button><span><b>${qty}</b></span><button class="qty-btn" onclick="changeQty(${p.id},1)">+</button></div></td>${cells}<td><button class="btn" style="background:#dc2626;color:#fff;padding:4px 8px" onclick="delProd(${p.id})">×</button></td></tr>`;
+    return `<tr>
+      <td>
+        <b>${p.name}</b><br>
+        <div class="qty-box">
+          <button class="qty-btn" onclick="changeQty(${p.id},-1)">-</button>
+          <b>${qty}</b>
+          <button class="qty-btn" onclick="changeQty(${p.id},1)">+</button>
+        </div>
+      </td>
+      ${cells}
+      <td><button class="btn" style="background:#dc2626;color:#fff;padding:4px 8px" onclick="delProd(${p.id})">×</button></td>
+    </tr>`;
   }).join("");
   document.getElementById("compTable").innerHTML=th+(rows||`<tr><td colspan="${act.length+2}" style="padding:20px;color:#64748b">Cliquez sur un produit ci-dessus pour commencer.</td></tr>`);
 }
@@ -593,6 +607,7 @@ def api_import_pdf():
         name_part = re.sub(r'^\d{4,7}\s+', '', name_part)
         name_part = re.sub(r'\s+\d{4,7}[A-Z]?\s*$', '', name_part, flags=re.I).strip()
         if len(name_part) < 4: continue
+        if len(re.findall(r'[a-zA-ZÀ-ÿ]', name_part)) < 3: continue
 
         raw_name = re.sub(r'\s+', ' ', name_part).title()
         unit_paid = float(prices[0].replace(",", "."))
