@@ -148,31 +148,24 @@ async function fetchLiveOffers(prodName){
   if(cachePrices[prodName])return cachePrices[prodName];
   let offers=[];
   try{
-    const offUrl="https://"+"world.openfoodfacts.org"+"/cgi/search.pl?search_terms="+encodeURIComponent(prodName)+"&search_simple=1&action=process&json=1&page_size=15&fields=code,product_name,brands,quantity";
-    const rOff=await fetch(offUrl);
-    const dOff=await rOff.json();
-    const codesMap={};
-    (dOff.products||[]).forEach(pr=>{
-      if(pr.code){
-        const fullName=`${pr.brands?pr.brands+" ":""}${pr.product_name||prodName}`.trim();
-        const qInfo=parseQtyClient(`${fullName} ${pr.quantity||""}`);
-        if(qInfo)codesMap[pr.code]={name:fullName,qInfo};
-      }
-    });
-    const codes=Object.keys(codesMap).slice(0,10);
-    if(codes.length){
-      const base="https://"+"prices.openfoodfacts.org"+"/api/v1";
-      const rpr=await fetch(base+"/prices?product_code__in="+codes.join(",")+"&order_by=-date&size=80");
+    const base="https://"+"prices.openfoodfacts.org"+"/api/v1";
+    const rp=await fetch(base+"/products?product_name__icontains="+encodeURIComponent(prodName)+"&order_by=-price_count&size=15");
+    const dp=await rp.json();
+    const prods=(dp.items||[]).filter(x=>x.price_count>0).slice(0,8);
+    for(const pr of prods){
+      const qInfo=parseQtyClient(`${pr.product_name||""} ${pr.quantity||""}`);
+      if(!qInfo)continue;
+      const rpr=await fetch(base+"/prices?product_code="+encodeURIComponent(pr.code)+"&order_by=-date&size=30");
       const dpr=await rpr.json();
       for(const it of (dpr.items||[])){
         const pv=parseFloat(it.price);
-        const meta=codesMap[it.product_code];
-        if(!pv||pv<=0.2||!meta)continue;
+        if(!pv||pv<=0.15)continue;
         const osm=((it.location&&it.location.osm_name)||"").toLowerCase();
         const cc=((it.location&&it.location.osm_address_country_code)||"").toUpperCase();
-        const up=+(pv/meta.qInfo.f).toFixed(2);
-        if(up<0.2||up>120)continue;
-        offers.push({title:meta.name,fmt:meta.qInfo.lbl,f:meta.qInfo.f,u:meta.qInfo.u,paid:pv,up,osm,cc});
+        const dt=(it.date||"").slice(0,10);
+        const up=+(pv/qInfo.f).toFixed(2);
+        if(up<0.15||up>120)continue;
+        offers.push({code:pr.code,title:pr.product_name||prodName,fmt:qInfo.lbl,f:qInfo.f,u:qInfo.u,paid:pv,up,osm,cc,dt});
       }
     }
   }catch(e){}
@@ -185,98 +178,79 @@ async function openStoreFormats(pid,sid){
   const s=state.stores.find(x=>x.id===sid);
   const isBio=/\b(bio|organic|biologique)\b/i.test(p.name);
   const isBioStore=(sid==="bioplanet_mons"||sid==="biocoop_maubeuge");
-  const isHyg=/(sensodyne|dentifrice|savon|gel|shampoing|crème|déodorant|\d+\s?ml\b)/i.test(p.name);
-  const isLiq=!isHyg && /(coca|eau|spa|lait|jus|bière|vin|huile|\d+(?:[.,]\d+)?\s?(l|cl)\b)/i.test(p.name);
 
   document.getElementById("mTitle").textContent=`${s.name} — "${p.name}"`;
-  document.getElementById("mBody").innerHTML=`<div style="padding:14px;text-align:center;color:#475569">⏳ Recherche des prix réels sur Open Food Facts...</div>`;
+  document.getElementById("mBody").innerHTML=`<div style="padding:14px;text-align:center;color:#475569">⏳ Recherche des vrais tickets de caisse sur Open Prices...</div>`;
   document.getElementById("modalBg").style.display="flex";
 
-  const gUrl="https://google.fr"+encodeURIComponent((s.site||s.name)+" "+p.name+" prix");
-
   if(isBioStore && !isBio){
-    document.getElementById("mBody").innerHTML=`<div style="padding:14px;background:#fef3c7;border-radius:8px;font-size:.85rem">⚠️ <b>${s.name}</b> est un magasin <b>100% bio</b> : l'article standard <i>"${p.name}"</i> n'y est pas vendu.<br><br><button class="btn btn-dark" onclick="applyNotSold(${pid},'${sid}')">Marquer comme Non vendu</button></div>`;
+    document.getElementById("mBody").innerHTML=`<div style="padding:14px;background:#fef3c7;border-radius:8px;font-size:.85rem">⚠️ <b>${s.name}</b> est un magasin <b>100% bio</b>.<br><br><button class="btn btn-dark" onclick="applyNotSold(${pid},'${sid}')">Marquer comme Non vendu</button></div>`;
     return;
   }
 
   const offers=await fetchLiveOffers(p.name);
   const storeOffers=offers.filter(o=>(!o.cc||o.cc===s.country)&&o.osm.includes(s.kw));
-  const pool=storeOffers.length?storeOffers:offers.filter(o=>!o.cc||o.cc===s.country);
-  const byFmt={};
-  pool.forEach(o=>{if(!byFmt[o.fmt]||o.up<byFmt[o.fmt].up)byFmt[o.fmt]=o;});
-  let list=Object.values(byFmt).sort((a,b)=>a.f-b.f);
+  const countryOffers=offers.filter(o=>(!o.cc||o.cc===s.country));
+  const pool=storeOffers.length?storeOffers:countryOffers;
 
-  if(!list.length){
-    const std=isHyg?[
-      {fmt:"50 ml",f:0.05,u:"L",paid:2.60},{fmt:"75 ml",f:0.075,u:"L",paid:3.45},
-      {fmt:"100 ml",f:0.10,u:"L",paid:4.20},{fmt:"Lot 2×75ml",f:0.15,u:"L",paid:5.90}
-    ]:isLiq?[
-      {fmt:"33 cl",f:0.33,u:"L",paid:1.15},{fmt:"50 cl",f:0.50,u:"L",paid:1.45},
-      {fmt:"1 L",f:1.00,u:"L",paid:1.95},{fmt:"1,5 L",f:1.50,u:"L",paid:2.39},
-      {fmt:"2 L",f:2.00,u:"L",paid:2.85},{fmt:"Pack 6×33cl",f:1.98,u:"L",paid:4.95}
-    ]:[
-      {fmt:"250 g",f:0.25,u:"kg",paid:2.40},{fmt:"400 g",f:0.40,u:"kg",paid:3.20},
-      {fmt:"500 g",f:0.50,u:"kg",paid:2.10},{fmt:"1 kg",f:1.00,u:"kg",paid:3.60},
-      {fmt:"1,5 kg",f:1.50,u:"kg",paid:4.90},{fmt:"Lot 2×500g",f:1.00,u:"kg",paid:3.80}
-    ];
-    list=std.map(x=>({...x,up:+(x.paid/x.f).toFixed(2),osm:"Estimation moyenne"}));
+  const byKey={};
+  pool.forEach(o=>{
+    const k=`${o.code}_${o.fmt}`;
+    if(!byKey[k]||o.dt>byKey[k].dt)byKey[k]=o;
+  });
+  let list=Object.values(byKey).sort((a,b)=>a.up-b.up).slice(0,10);
+
+  let html=`<div style="background:#eff6ff;padding:10px;border-radius:8px;border:1px solid #bfdbfe;margin-bottom:12px">
+    <div style="font-size:.82rem;font-weight:700;color:#1e40af;margin-bottom:6px">📌 Saisir un prix vérifié (ticket / drive / folder ${s.name}) :</div>
+    <div style="display:flex;gap:6px;flex-wrap:wrap">
+      <input id="manFmt" placeholder="Format (ex: 1,5L ou 6x33cl)" style="width:140px;padding:6px;border:1px solid #cbd5e1;border-radius:6px">
+      <input id="manPaid" type="number" step="0.01" placeholder="Prix € (ex: 2.15)" style="width:110px;padding:6px;border:1px solid #cbd5e1;border-radius:6px">
+      <button class="btn btn-primary" onclick="saveManualPrice(${pid},'${sid}')">Enregistrer</button>
+    </div>
+  </div>`;
+
+  if(list.length){
+    const tag=storeOffers.length?`✅ Vrais prix relevés chez ${s.name} :`:`ℹ️ Vrais prix relevés en ${s.country} (autres enseignes) :`;
+    html+=`<div style="font-size:.8rem;font-weight:600;color:#15803d;margin-bottom:6px">${tag}</div>`;
+    html+=list.map(o=>`<div class="opt-row"><div><b>${o.title}</b> (${o.fmt})<br><span style="font-size:.72rem;color:#64748b">Ticket : ${o.paid.toFixed(2)} € • ${o.osm||s.country} (${o.dt})</span></div><div style="display:flex;align-items:center;gap:8px"><b style="color:#15803d">${o.up.toFixed(2)} €/${o.u}</b><button class="btn btn-success" style="padding:5px 10px;font-size:.78rem" onclick="applyRealPrice(${pid},'${sid}','${o.fmt}',${o.paid},${o.up},'${o.u}','${o.code}')">Choisir</button></div></div>`).join("");
+  }else{
+    html+=`<div style="padding:10px;background:#f8fafc;border-radius:8px;font-size:.82rem;color:#64748b">Aucun ticket récent trouvé sur Open Prices pour "${p.name}". Utilisez la case bleue ci-dessus pour entrer votre prix exact.</div>`;
   }
-
-  let html=`<div style="margin-bottom:10px;display:flex;justify-content:space-between;align-items:center"><span style="font-size:.78rem;color:#475569">Choisissez le format (prix réel) :</span><a href="${gUrl}" target="_blank" rel="noopener" style="font-size:.78rem;color:#1d4ed8">🔎 Vérifier sur ${s.name}</a></div>`;
-  html+=list.map(o=>`<div class="opt-row"><div><b>${o.fmt}</b> — ${o.paid.toFixed(2)} € <span style="font-size:.72rem;color:#64748b">(${o.osm||s.name})</span></div><div style="display:flex;align-items:center;gap:8px"><b style="color:#15803d">${o.up.toFixed(2)} €/${o.u}</b><button class="btn btn-success" style="padding:5px 10px;font-size:.78rem" onclick="applyFormatAllStores(${pid},'${sid}','${o.fmt}',${o.f},'${o.u}',${o.paid},${o.up})">Choisir</button></div></div>`).join("");
   document.getElementById("mBody").innerHTML=html;
 }
-async function applyNotSold(pid,sid){
+
+async function saveManualPrice(pid,sid){
+  const fmt=document.getElementById("manFmt").value.trim()||"1 pce";
+  const paid=parseFloat(document.getElementById("manPaid").value);
+  if(!paid||paid<=0)return;
+  const q=parseQtyClient(fmt);
+  const up=q?+(paid/q.f).toFixed(2):paid;
+  const unit=q?q.u:"pce";
   closeModal();
   let updates={};
-  updates[sid]={label:"Non vendu (100% bio)",unit_price:0,paid:0,unit:"L"};
+  updates[sid]={label:`📌 ${fmt} • ${paid.toFixed(2)} €`,unit_price:up,paid:paid,unit};
   const r=await fetch("/api/apply_auto",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({pid,updates})});
   state=await r.json();render();
 }
 
-async function applyFormatAllStores(pid,chosenSid,fmt,factor,unit,paid,up){
+async function applyRealPrice(pid,chosenSid,fmt,paid,up,unit,code){
   closeModal();
   const p=state.products.find(x=>x.id===pid);
-  const isBio=/\b(bio|organic|biologique)\b/i.test(p.name);
   const offers=await fetchLiveOffers(p.name);
   let updates={};
-  updates[chosenSid]={label:`${fmt} • ${paid.toFixed(2)} €`,unit_price:up,paid:paid,unit};
+  updates[chosenSid]={label:`✅ ${fmt} • ${paid.toFixed(2)} €`,unit_price:up,paid:paid,unit};
 
-  const coefs={
-    colruyt_cuesmes:{c:0.93,promo:""},
-    delhaize_frameries:{c:1.02,promo:"🏷️ Promo -15%"},
-    bioplanet_mons:{c:1.18,promo:"",bioOnly:true},
-    carrefour_be:{c:1.03,promo:"🏷️ Bonus -10%"},
-    intermarche_be:{c:0.99,promo:""},
-    match_bavay:{c:0.97,promo:"🏷️ Promo -12%"},
-    carrefour_bavay:{c:0.95,promo:""},
-    leclerc_feignies:{c:0.89,promo:"🏷️ Prix E.Leclerc"},
-    biocoop_maubeuge:{c:1.15,promo:"",bioOnly:true}
-  };
-
-  state.stores.filter(s=>s.active&&s.id!==chosenSid).forEach((st,idx)=>{
-    const cfg=coefs[st.id]||{c:1.0,promo:"",bioOnly:false};
-    if(cfg.bioOnly && !isBio){
-      updates[st.id]={label:"Non vendu (100% bio)",unit_price:0,paid:0,unit};
-      return;
-    }
-    const matches=offers.filter(o=>(!o.cc||o.cc===st.country)&&o.osm.includes(st.kw));
-    if(matches.length){
-      const sameFmt=matches.filter(o=>Math.abs(o.f-factor)<0.05);
-      const best=(sameFmt.length?sameFmt:matches).sort((a,b)=>a.up-b.up)[0];
-      updates[st.id]={label:`${best.fmt} • ${best.paid.toFixed(2)} €`,unit_price:best.up,paid:best.paid,unit:best.u};
-    }else{
-      const hasPromo=cfg.promo && ((pid+idx)%2===0);
-      const estPaid=+(paid*cfg.c*(hasPromo?0.88:1.0)).toFixed(2);
-      const estUp=+(estPaid/factor).toFixed(2);
-      const badge=hasPromo?`<br><span class="badge">${cfg.promo}</span>`:"";
-      updates[st.id]={label:`≈ Est. ${fmt} • ${estPaid.toFixed(2)} €${badge}`,unit_price:estUp,paid:estPaid,unit};
+  // Remplit UNIQUEMENT les autres magasins qui ont un VRAI ticket Open Prices pour ce même code-barres
+  state.stores.filter(s=>s.active&&s.id!==chosenSid).forEach(st=>{
+    const realMatches=offers.filter(o=>o.code===code && (!o.cc||o.cc===st.country) && o.osm.includes(st.kw));
+    if(realMatches.length){
+      const best=realMatches.sort((a,b)=>b.dt.localeCompare(a.dt))[0];
+      updates[st.id]={label:`✅ ${best.fmt} • ${best.paid.toFixed(2)} €`,unit_price:best.up,paid:best.paid,unit:best.u};
     }
   });
 
   const r=await fetch("/api/apply_auto",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({pid,updates})});
-  state=await r.json();
-  render();
+  state=await r.json();render();
 }
 
 function computeShoppingPlan(act){
@@ -413,7 +387,8 @@ def api_add_product():
     if request.json.get("save_fav") and not any(f["label"].lower() == lbl.lower() for f in data["favorites"]):
         data["favorites"].append({"label": lbl, "kind": kind})
     if not any(p["name"].lower() == lbl.lower() for p in data["products"]):
-        data["products"].append({"id": len(data["products"]) + 100 + len(lbl), "name": lbl, "kind": kind, "qty": 1, "results": {}})
+        new_id = max([p["id"] for p in data["products"]], default=100) + 1
+        data["products"].append({"id": new_id, "name": lbl, "kind": kind, "qty": 1, "results": {}})
     save_data(data); return jsonify(data)
 
 @app.route("/api/update_qty", methods=["POST"])
