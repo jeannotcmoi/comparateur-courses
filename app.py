@@ -259,7 +259,14 @@ async function compareAllAuto(){
       const matches=offers.filter(o=>(!o.cc||o.cc===st.country)&&o.osm.includes(st.kw));
       if(matches.length){
         const best=matches.sort((a,b)=>b.dt.localeCompare(a.dt))[0];
-        updates[st.id]={label:`✅ ${best.fmt} • ${best.paid.toFixed(2)} €`,unit_price:best.up,paid:best.paid,unit:best.u};
+        const shortTitle = best.title.length > 32 ? best.title.slice(0, 30) + "…" : best.title;
+        updates[st.id] = {
+          label: `✅ <b>${shortTitle}</b><br>${best.fmt} • ${best.paid.toFixed(2)} €`,
+          unit_price: best.up,
+          paid: best.paid,
+          unit: best.u
+        };
+
         foundTotal++;
       }
     });
@@ -299,7 +306,14 @@ async function applyRealPrice(pid,chosenSid,fmt,paid,up,unit,code){
     const realMatches=offers.filter(o=>o.code===code && (!o.cc||o.cc===st.country) && o.osm.includes(st.kw));
     if(realMatches.length){
       const best=realMatches.sort((a,b)=>b.dt.localeCompare(a.dt))[0];
-      updates[st.id]={label:`✅ ${best.fmt} • ${best.paid.toFixed(2)} €`,unit_price:best.up,paid:best.paid,unit:best.u};
+      const shortTitle = best.title.length > 32 ? best.title.slice(0, 30) + "…" : best.title;
+        updates[st.id] = {
+          label: `✅ <b>${shortTitle}</b><br>${best.fmt} • ${best.paid.toFixed(2)} €`,
+          unit_price: best.up,
+          paid: best.paid,
+          unit: best.u
+        };
+
     }
   });
 
