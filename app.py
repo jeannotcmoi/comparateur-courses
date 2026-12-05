@@ -381,7 +381,12 @@ async function uploadPdf(){
   if(res.state){
     state=res.state;
     render();
-    alert(`✅ ${res.added} article(s) importé(s) depuis votre ticket !`);
+    if(res.added===0 && res.preview){
+      alert("0 article reconnu. Voici comment le texte est lu dans votre PDF :\n\n"+res.preview);
+    }else{
+      alert(`✅ ${res.added} article(s) importé(s) depuis votre ticket !`);
+    }
+
   }
 }
 loadState();
@@ -510,17 +515,28 @@ def api_import_pdf():
     added_count = 0
 
     for line in full_text.splitlines():
-        # Repère les lignes contenant un nom et un prix à la fin (ex: "COCA COLA 1.5L   2,15")
-        m = re.match(r'^([A-ZÀ-Ÿ0-9\s\.\-\'\/%]{4,45}?)\s+(\d+[.,]\d{2})\s*[A-Z€]?\s*$', line.strip(), re.I)
-        if not m: continue
-        raw_name = re.sub(r'\s+', ' ', m.group(1)).strip().title()
-        paid = float(m.group(2).replace(",", "."))
+        clean_line = line.strip()
+        # Cherche toutes les valeurs de prix (ex: 2,45 ou 11.90) sur la ligne
+        prices = re.findall(r'\b(\d+[.,]\d{2})\b', clean_line)
+        if not prices: continue
 
-        # Ignore les lignes de total, TVA ou réductions globales
-        if paid <= 0.10 or paid > 150 or re.search(r'(total|tva|bancontact|carte|rendu|remise|epargne|pts)', raw_name, re.I):
+        # Ignore les lignes de totaux, TVA, paiements ou épargne Xtra
+        if re.search(r'(total|tva|btw|bancontact|maestro|visa|mastercard|rendu|remise|réduction|xtra|épargne|points|sous-total|a payer|payé)', clean_line, re.I):
             continue
 
-        # Extraction du poids / volume si présent dans le libellé du ticket
+        # Extrait le libellé situé avant le premier chiffre de quantité ou de prix
+        name_part = re.split(r'\s+(?:\d+\s+)?\d+[.,]\d{2}\b', clean_line)[0]
+        # Retire un éventuel code article Colruyt au début (ex: "12345 COCA COLA")
+        name_part = re.sub(r'^\d{4,7}\s+', '', name_part).strip()
+        if len(name_part) < 3: continue
+
+        raw_name = re.sub(r'\s+', ' ', name_part).title()
+
+        # Sur Colruyt : s'il y a 2 prix sur la ligne (Prix unitaire + Total), le 1er est le prix unitaire !
+        unit_paid = float(prices[0].replace(",", "."))
+        if unit_paid <= 0.10 or unit_paid > 150: continue
+
+        # Détection du poids / volume dans le nom (ex: 1,5L, 500G, 6X33CL)
         q_match = re.search(r'(\d+)\s?[x×*]\s?(\d+(?:[.,]\d+)?)\s*(kg|g|gr|l|ml|cl)\b', raw_name, re.I)
         s_match = re.search(r'(\d+(?:[.,]\d+)?)\s*(kg|g|gr|l|ml|cl)\b', raw_name, re.I)
         unit, factor, fmt = "pce", 1.0, "1 pce"
@@ -537,9 +553,8 @@ def api_import_pdf():
             factor = val / 1000 if u in ("g", "gr", "ml") else (val / 100 if u == "cl" else val)
             unit = "kg" if u in ("g", "gr", "kg") else "L"
 
-        unit_price = round(paid / factor, 2) if factor > 0 else paid
+        unit_price = round(unit_paid / factor, 2) if factor > 0 else unit_paid
 
-        # Cherche si un produit similaire existe déjà dans le tableau
         target = next((p for p in data["products"] if raw_name.lower()[:12] in p["name"].lower() or p["name"].lower()[:12] in raw_name.lower()), None)
         if not target:
             new_id = max([p["id"] for p in data["products"]], default=100) + 1
@@ -547,15 +562,16 @@ def api_import_pdf():
             data["products"].append(target)
 
         target["results"][sid] = {
-            "label": f"🧾 {fmt} • {paid:.2f} €",
+            "label": f"🧾 {fmt} • {unit_paid:.2f} €",
             "unit_price": unit_price,
-            "paid": paid,
+            "paid": unit_paid,
             "unit": unit
         }
         added_count += 1
 
     save_data(data)
-    return jsonify({"state": data, "added": added_count})
+    preview = "\n".join([l for l in full_text.splitlines() if l.strip()][:15])
+    return jsonify({"state": data, "added": added_count, "preview": preview})
 
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 10000)))
