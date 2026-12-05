@@ -80,6 +80,7 @@ th{background:#f8fafc}.cell-box{cursor:pointer;border-radius:6px;padding:4px}.ce
     <button class="btn btn-dark" id="modeBtn" onclick="toggleMode()">📱 Vue Magasin (GSM)</button>
     <button class="btn btn-success" onclick="exportBackup()">💾 Sauver</button>
     <label class="btn btn-primary" style="margin:0">📂 Charger<input type="file" accept=".json" style="display:none" onchange="importBackup(event)"></label>
+    <button class="btn btn-primary" onclick="openPdfModal()">🧾 Importer Ticket PDF</button>
   </div>
 </div>
 
@@ -355,6 +356,34 @@ function render(){
   }).join("");
   document.getElementById("compTable").innerHTML=th+(rows||`<tr><td colspan="${act.length+2}" style="padding:20px;color:#64748b">Cliquez sur un produit ci-dessus pour commencer.</td></tr>`);
 }
+function openPdfModal(){
+  document.getElementById("mTitle").textContent="🧾 Importer un ticket de caisse (PDF)";
+  const opts=state.stores.map(s=>`<option value="${s.id}">${s.name} (${s.country})</option>`).join("");
+  document.getElementById("mBody").innerHTML=`
+    <div style="font-size:.85rem;margin-bottom:10px">Sélectionnez le magasin du ticket et choisissez votre fichier PDF :</div>
+    <select id="pdfStore" style="width:100%;padding:8px;border:1px solid #cbd5e1;border-radius:8px;margin-bottom:10px">${opts}</select>
+    <input type="file" id="pdfFile" accept=".pdf" style="margin-bottom:12px;display:block">
+    <button class="btn btn-success" onclick="uploadPdf()">Importer les articles</button>
+  `;
+  document.getElementById("modalBg").style.display="flex";
+}
+
+async function uploadPdf(){
+  const f=document.getElementById("pdfFile").files[0];
+  if(!f)return;
+  const fd=new FormData();
+  fd.append("file",f);
+  fd.append("store_id",document.getElementById("pdfStore").value);
+  document.getElementById("mBody").innerHTML=`<div style="padding:14px">⏳ Lecture du ticket PDF en cours...</div>`;
+  const r=await fetch("/api/import_pdf",{method:"POST",body:fd});
+  const res=await r.json();
+  closeModal();
+  if(res.state){
+    state=res.state;
+    render();
+    alert(`✅ ${res.added} article(s) importé(s) depuis votre ticket !`);
+  }
+}
 loadState();
 </script>
 </body>
@@ -467,6 +496,66 @@ def api_search_prices():
     except Exception:
         pass
     return jsonify(offers)
+from pypdf import PdfReader
+
+@app.route("/api/import_pdf", methods=["POST"])
+def api_import_pdf():
+    sid = request.form.get("store_id", "colruyt_cuesmes")
+    f = request.files.get("file")
+    if not f: return jsonify({"error": "Aucun fichier"}), 400
+
+    reader = PdfReader(f)
+    full_text = "\n".join(page.extract_text() or "" for page in reader.pages)
+    data = load_data()
+    added_count = 0
+
+    for line in full_text.splitlines():
+        # Repère les lignes contenant un nom et un prix à la fin (ex: "COCA COLA 1.5L   2,15")
+        m = re.match(r'^([A-ZÀ-Ÿ0-9\s\.\-\'\/%]{4,45}?)\s+(\d+[.,]\d{2})\s*[A-Z€]?\s*$', line.strip(), re.I)
+        if not m: continue
+        raw_name = re.sub(r'\s+', ' ', m.group(1)).strip().title()
+        paid = float(m.group(2).replace(",", "."))
+
+        # Ignore les lignes de total, TVA ou réductions globales
+        if paid <= 0.10 or paid > 150 or re.search(r'(total|tva|bancontact|carte|rendu|remise|epargne|pts)', raw_name, re.I):
+            continue
+
+        # Extraction du poids / volume si présent dans le libellé du ticket
+        q_match = re.search(r'(\d+)\s?[x×*]\s?(\d+(?:[.,]\d+)?)\s*(kg|g|gr|l|ml|cl)\b', raw_name, re.I)
+        s_match = re.search(r'(\d+(?:[.,]\d+)?)\s*(kg|g|gr|l|ml|cl)\b', raw_name, re.I)
+        unit, factor, fmt = "pce", 1.0, "1 pce"
+        if q_match:
+            tot = int(q_match.group(1)) * float(q_match.group(2).replace(",", "."))
+            u = q_match.group(3).lower()
+            fmt = f"{q_match.group(1)}×{q_match.group(2)}{u}"
+            factor = tot / 1000 if u in ("g", "gr", "ml") else (tot / 100 if u == "cl" else tot)
+            unit = "kg" if u in ("g", "gr", "kg") else "L"
+        elif s_match:
+            val = float(s_match.group(1).replace(",", "."))
+            u = s_match.group(2).lower()
+            fmt = f"{s_match.group(1)}{u}"
+            factor = val / 1000 if u in ("g", "gr", "ml") else (val / 100 if u == "cl" else val)
+            unit = "kg" if u in ("g", "gr", "kg") else "L"
+
+        unit_price = round(paid / factor, 2) if factor > 0 else paid
+
+        # Cherche si un produit similaire existe déjà dans le tableau
+        target = next((p for p in data["products"] if raw_name.lower()[:12] in p["name"].lower() or p["name"].lower()[:12] in raw_name.lower()), None)
+        if not target:
+            new_id = max([p["id"] for p in data["products"]], default=100) + 1
+            target = {"id": new_id, "name": raw_name, "kind": detect_kind(raw_name), "qty": 1, "results": {}}
+            data["products"].append(target)
+
+        target["results"][sid] = {
+            "label": f"🧾 {fmt} • {paid:.2f} €",
+            "unit_price": unit_price,
+            "paid": paid,
+            "unit": unit
+        }
+        added_count += 1
+
+    save_data(data)
+    return jsonify({"state": data, "added": added_count})
 
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 10000)))
