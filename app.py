@@ -248,29 +248,10 @@ async function compareAllAuto(){
 
   for(let i=0;i<state.products.length;i++){
     const p=state.products[i];
-    stDiv.textContent=`⏳ Comparaison automatique (${i+1}/${state.products.length}) : ${p.name}...`;
+    stDiv.textContent=`⏳ Recherche produit exact & équivalents (${i+1}/${state.products.length}) : ${p.name}...`;
 
-    // 1. Nettoie codes Colruyt, poids, marques distributeurs BE et mots génériques pièges
-    let cleanName=p.name
-      .replace(/^[A-Z]\s*\d{4,7}\s+/i,"")
-      .replace(/\b(\d+\s?[x×*]\s?)?\d+(?:[.,]\d+)?\s*(kg|g|gr|l|ml|cl)\b/gi,"")
-      .replace(/\b(boni|everyday|graindor|ringis|bio|aop|entier|demi-écrémé|msc|complet|nature|tranches|family|pack|lot|râpé|frais|doux|sel|mer|motte)\b/gi,"")
-      .replace(/\s+/g," ").trim();
-
-    const words=cleanName.split(" ").filter(w=>w.length>2);
-    if(!words.length)continue;
-    const queryWords=words.slice(0,2).join(" ");
-    const mainKeyword=words[0].toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"");
-
-    const offers=await fetchLiveOffers(queryWords);
+    const offers=await fetchLiveOffers(p.name);
     if(!offers.length)continue;
-
-    // 2. Garde uniquement les offres qui contiennent vraiment l'aliment principal (ex: "saumon")
-    const relevantOffers=offers.filter(o=>{
-      const normTitle=o.title.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"");
-      return normTitle.includes(mainKeyword);
-    });
-    if(!relevantOffers.length)continue;
 
     let updates={};
     act.forEach(st=>{
@@ -278,7 +259,7 @@ async function compareAllAuto(){
       if(existing && (existing.label.includes("🧾") || existing.label.includes("📌")))return;
 
       const kwClean=st.kw.replace(/-/g,"");
-      const matches=relevantOffers.filter(o=>{
+      const matches=offers.filter(o=>{
         const osmClean=o.osm.replace(/-/g,"");
         return (!o.cc||o.cc===st.country) && osmClean.includes(kwClean);
       });
@@ -302,7 +283,7 @@ async function compareAllAuto(){
       render();
     }
   }
-  stDiv.textContent=`✅ Comparaison terminée ! ${foundTotal} équivalents fiables trouvés dans les autres magasins.`;
+  stDiv.textContent=`✅ Comparaison terminée ! ${foundTotal} produits exacts ou équivalents trouvés.`;
 }
 
 
@@ -573,51 +554,73 @@ def api_search_prices():
     q = request.args.get("q", "").strip()
     if not q: return jsonify([])
     offers = []
-    try:
-        # On garde les 2 mots les plus significatifs (ex: "Eau Spa Reine" -> "Spa Reine")
-        words = [w for w in re.split(r'\s+', q) if len(w) > 2]
-        search_q = " ".join(words[-2:]) if len(words) > 2 else q
+    headers = {"User-Agent": "ComparateurCoursesBEFR/2.0"}
 
-        url_off = "https://world." + "openfoodfacts.org/cgi/search.pl?search_terms=" + urllib.parse.quote(search_q) + "&search_simple=1&action=process&json=1&page_size=20&fields=code,product_name,brands,quantity"
-        req = urllib.request.Request(url_off, headers={"User-Agent": "ComparateurCoursesBEFR/1.0"})
+    def fetch_prices_for_codes(codes_dict):
+        res = []
+        if not codes_dict: return res
+        codes_str = ",".join(list(codes_dict.keys())[:15])
+        url_pr = "https://prices." + "openfoodfacts.org/api/v1/prices?product_code__in=" + codes_str + "&order_by=-date&size=100"
+        req_p = urllib.request.Request(url_pr, headers=headers)
+        with urllib.request.urlopen(req_p, timeout=8) as resp_p:
+            items = json.loads(resp_p.read().decode()).get("items", [])
+        for it in items:
+            pv = float(it.get("price") or 0)
+            c = str(it.get("product_code") or "")
+            if pv <= 0.15 or c not in codes_dict: continue
+            loc = it.get("location") or {}
+            res.append({
+                "code": c,
+                "title": codes_dict[c]["title"],
+                "qty_txt": codes_dict[c]["qty_txt"],
+                "paid": pv,
+                "osm": (loc.get("osm_name") or "").lower(),
+                "cc": (loc.get("osm_address_country_code") or "").upper(),
+                "dt": (it.get("date") or "")[:10]
+            })
+        return res
+
+    try:
+        # Nettoie uniquement le code ticket et le poids
+        clean_q = re.sub(r'^[A-Z]?\s*\d{4,7}\s+', '', q, flags=re.I)
+        clean_q = re.sub(r'\b(\d+\s?[x×*]\s?)?\d+(?:[.,]\d+)?\s*(kg|g|gr|l|ml|cl)\b', '', clean_q, flags=re.I).strip()
+
+        # ETAPE 1 : Recherche directe du produit exact sur Open Food Facts
+        url_off = "https://world." + "openfoodfacts.org/cgi/search.pl?search_terms=" + urllib.parse.quote(clean_q) + "&search_simple=1&action=process&json=1&page_size=15&fields=code,product_name,brands,quantity,categories_tags"
+        req = urllib.request.Request(url_off, headers=headers)
         with urllib.request.urlopen(req, timeout=8) as resp:
             prods = json.loads(resp.read().decode()).get("products", [])
 
-        # On collecte tous les codes-barres valides (jusqu'à 15)
         codes_meta = {}
+        detected_category = None
         for pr in prods:
             code = str(pr.get("code") or "").strip()
             if not code: continue
-            title = f"{pr.get('brands','')} {pr.get('product_name',q)}".strip()
-            qty_txt = f"{title} {pr.get('quantity','')}"
-            codes_meta[code] = {"title": title, "qty_txt": qty_txt}
-            if len(codes_meta) >= 15: break
+            if not detected_category and pr.get("categories_tags"):
+                # Prend la catégorie la plus précise (la dernière de la liste)
+                detected_category = pr["categories_tags"][-1]
+            title = f"{pr.get('brands','')} {pr.get('product_name',clean_q)}".strip()
+            codes_meta[code] = {"title": title, "qty_txt": f"{title} {pr.get('quantity','')}"}
 
-        if codes_meta:
-            # Requête groupée beaucoup plus rapide sur Open Prices
-            codes_str = ",".join(codes_meta.keys())
-            url_pr = "https://prices." + "openfoodfacts.org/api/v1/prices?product_code__in=" + codes_str + "&order_by=-date&size=100"
-            req2 = urllib.request.Request(url_pr, headers={"User-Agent": "ComparateurCoursesBEFR/1.0"})
-            with urllib.request.urlopen(req2, timeout=8) as resp2:
-                items = json.loads(resp2.read().decode()).get("items", [])
-            for it in items:
-                pv = float(it.get("price") or 0)
-                c = str(it.get("product_code") or "")
-                if pv <= 0.15 or c not in codes_meta: continue
-                loc = it.get("location") or {}
-                offers.append({
-                    "code": c,
-                    "title": codes_meta[c]["title"],
-                    "qty_txt": codes_meta[c]["qty_txt"],
-                    "paid": pv,
-                    "osm": (loc.get("osm_name") or "").lower(),
-                    "cc": (loc.get("osm_address_country_code") or "").upper(),
-                    "dt": (it.get("date") or "")[:10]
-                })
+        offers = fetch_prices_for_codes(codes_meta)
+
+        # ETAPE 2 : Si moins de 3 prix trouvés, recherche automatique des équivalents via la catégorie officielle !
+        if len(offers) < 3 and detected_category:
+            url_cat = "https://world." + "openfoodfacts.org/api/v2/search?categories_tags=" + urllib.parse.quote(detected_category) + "&countries_tags_en=france,belgium&page_size=20&fields=code,product_name,brands,quantity"
+            req_c = urllib.request.Request(url_cat, headers=headers)
+            with urllib.request.urlopen(req_c, timeout=8) as resp_c:
+                cat_prods = json.loads(resp_c.read().decode()).get("products", [])
+            cat_meta = {}
+            for pr in cat_prods:
+                code = str(pr.get("code") or "").strip()
+                if code and code not in codes_meta:
+                    title = f"{pr.get('brands','')} {pr.get('product_name','')}".strip()
+                    cat_meta[code] = {"title": title, "qty_txt": f"{title} {pr.get('quantity','')}"}
+            offers.extend(fetch_prices_for_codes(cat_meta))
+
     except Exception:
         pass
     return jsonify(offers)
-from pypdf import PdfReader
 
 @app.route("/api/import_pdf", methods=["POST"])
 def api_import_pdf():
