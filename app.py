@@ -1,4 +1,6 @@
 import os, json, re
+import urllib.request, urllib.parse
+from pypdf import PdfReader
 from flask import Flask, request, jsonify, render_template_string
 
 app = Flask(__name__)
