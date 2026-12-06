@@ -248,29 +248,50 @@ async function compareAllAuto(){
 
   for(let i=0;i<state.products.length;i++){
     const p=state.products[i];
-    stDiv.textContent=`⏳ Comparaison automatique en cours (${i+1}/${state.products.length}) : ${p.name}...`;
-    // Nettoie le nom du ticket Colruyt pour maximiser les chances de trouver sur Open Prices
-    const cleanName=p.name.replace(/\b(\d+\s?[x×]\s?)?\d+(?:[.,]\d+)?\s*(kg|g|gr|l|ml|cl)\b/gi,"").replace(/\b(bio|aop|entier|demi-écrémé)\b/gi,"").replace(/\s+/g," ").trim();
-    const offers=await fetchLiveOffers(cleanName||p.name);
+    stDiv.textContent=`⏳ Comparaison automatique (${i+1}/${state.products.length}) : ${p.name}...`;
+
+    // 1. Nettoie codes Colruyt, poids, marques distributeurs BE et mots génériques pièges
+    let cleanName=p.name
+      .replace(/^[A-Z]\s*\d{4,7}\s+/i,"")
+      .replace(/\b(\d+\s?[x×*]\s?)?\d+(?:[.,]\d+)?\s*(kg|g|gr|l|ml|cl)\b/gi,"")
+      .replace(/\b(boni|everyday|graindor|ringis|bio|aop|entier|demi-écrémé|msc|complet|nature|tranches|family|pack|lot|râpé|frais|doux|sel|mer|motte)\b/gi,"")
+      .replace(/\s+/g," ").trim();
+
+    const words=cleanName.split(" ").filter(w=>w.length>2);
+    if(!words.length)continue;
+    const queryWords=words.slice(0,2).join(" ");
+    const mainKeyword=words[0].toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"");
+
+    const offers=await fetchLiveOffers(queryWords);
     if(!offers.length)continue;
+
+    // 2. Garde uniquement les offres qui contiennent vraiment l'aliment principal (ex: "saumon")
+    const relevantOffers=offers.filter(o=>{
+      const normTitle=o.title.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"");
+      return normTitle.includes(mainKeyword);
+    });
+    if(!relevantOffers.length)continue;
 
     let updates={};
     act.forEach(st=>{
-      // Ne remplace pas un prix déjà importé depuis votre ticket PDF (🧾) ou saisi manuellement (📌)
       const existing=p.results[st.id];
       if(existing && (existing.label.includes("🧾") || existing.label.includes("📌")))return;
 
-      const matches=offers.filter(o=>(!o.cc||o.cc===st.country)&&o.osm.includes(st.kw));
+      const kwClean=st.kw.replace(/-/g,"");
+      const matches=relevantOffers.filter(o=>{
+        const osmClean=o.osm.replace(/-/g,"");
+        return (!o.cc||o.cc===st.country) && osmClean.includes(kwClean);
+      });
+
       if(matches.length){
         const best=matches.sort((a,b)=>b.dt.localeCompare(a.dt))[0];
-        const shortTitle = best.title.length > 32 ? best.title.slice(0, 30) + "…" : best.title;
-        updates[st.id] = {
-          label: `✅ <b>${shortTitle}</b><br>${best.fmt} • ${best.paid.toFixed(2)} €`,
-          unit_price: best.up,
-          paid: best.paid,
-          unit: best.u
+        const shortTitle=best.title.length>32?best.title.slice(0,30)+"…":best.title;
+        updates[st.id]={
+          label:`✅ <b>${shortTitle}</b><br>${best.fmt} • ${best.paid.toFixed(2)} €`,
+          unit_price:best.up,
+          paid:best.paid,
+          unit:best.u
         };
-
         foundTotal++;
       }
     });
@@ -281,8 +302,9 @@ async function compareAllAuto(){
       render();
     }
   }
-  stDiv.textContent=`✅ Comparaison terminée ! ${foundTotal} prix réels trouvés dans les autres magasins (vos prix tickets 🧾 ont été conservés).`;
+  stDiv.textContent=`✅ Comparaison terminée ! ${foundTotal} équivalents fiables trouvés dans les autres magasins.`;
 }
+
 
 async function saveManualPrice(pid,sid){
   const fmt=document.getElementById("manFmt").value.trim()||"1 pce";
