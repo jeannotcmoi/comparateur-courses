@@ -153,76 +153,95 @@ def api_add_store():
 @app.route("/api/search_prices")
 def api_search_prices():
     q = request.args.get("q", "").strip()
+    domain = request.args.get("domain", "").strip()
+    store_name = request.args.get("store", "").strip()
+    country = request.args.get("country", "FR").strip().upper()
     if not q: return jsonify([])
-    offers = []
-    headers = {"User-Agent": "ComparateurCoursesNomade/2.0"}
 
-    def extract_food_words(text):
-        cleaned = re.sub(r'^[A-Z]?\s*\d{4,7}\s+', '', text, flags=re.I)
-        cleaned = re.sub(r'\b(\d+\s?[x×*]\s?)?\d+(?:[.,]\d+)?\s*(kg|g|gr|l|ml|cl)\b', '', cleaned, flags=re.I)
-        cleaned = re.sub(r'\b(boni|everyday|graindor|ringis|bio|aop|entier|demi|écrémé|msc|complet|nature|tranches|family|pack|lot|râpé|frais|doux|sel|mer|motte|aux|des|les|pour|sans|avec)\b', '', cleaned, flags=re.I)
-        return [w.lower() for w in re.findall(r'[a-zA-ZÀ-ÿ]{4,}', cleaned)]
+    # Nettoie les codes tickets et poids pour chercher le vrai produit
+    clean_q = re.sub(r'^[A-Z]?\s*\d{4,7}\s+', '', q, flags=re.I)
+    clean_q = re.sub(r'\b(\d+\s?[x×*]\s?)?\d+(?:[.,]\d+)?\s*(kg|g|gr|l|ml|cl)\b', '', clean_q, flags=re.I).strip()
+    query_str = f"site:{domain} {clean_q} prix" if domain else f"{store_name} {clean_q} prix"
 
-    def fetch_prices_for_codes(codes_dict, required_words):
-        res = []
-        if not codes_dict: return res
-        codes_str = ",".join(list(codes_dict.keys())[:15])
-        url_pr = "https://prices." + "openfoodfacts.org/api/v1/prices?product_code__in=" + codes_str + "&order_by=-date&size=100"
-        req_p = urllib.request.Request(url_pr, headers=headers)
-        with urllib.request.urlopen(req_p, timeout=8) as resp_p:
-            items = json.loads(resp_p.read().decode()).get("items", [])
+    def parse_web_snippets(items):
+        found = []
         for it in items:
-            pv = float(it.get("price") or 0)
-            c = str(it.get("product_code") or "")
-            if pv <= 0.15 or c not in codes_dict: continue
-            title = codes_dict[c]["title"]
-            if required_words and not any(rw in title.lower() for rw in required_words):
-                continue
-            loc = it.get("location") or {}
-            res.append({
-                "code": c, "title": title, "qty_txt": codes_dict[c]["qty_txt"],
-                "paid": pv, "osm": (loc.get("osm_name") or "").lower().replace("-", ""),
-                "cc": (loc.get("osm_address_country_code") or "").upper(),
-                "dt": (it.get("date") or "")[:10]
+            title = it.get("title", "")
+            snippet = it.get("snippet", "") or it.get("description", "")
+            full_txt = f"{title} {snippet}"
+            # Extrait les prix en euros (ex: 2,49 € ou € 2.49)
+            prices = re.findall(r'(?:€\s*)?(\d{1,3}[.,]\d{2})\s*€?', full_txt)
+            valid_prices = [float(p.replace(",", ".")) for p in prices if 0.20 <= float(p.replace(",", ".")) <= 120.0]
+            if not valid_prices: continue
+            paid = valid_prices[0]
+            clean_title = re.sub(r'\s*[-|•].*$', '', title).strip()[:55]
+            if len(clean_title) < 4: continue
+            found.append({
+                "code": f"web_{abs(hash(clean_title))}",
+                "title": clean_title,
+                "qty_txt": full_txt,
+                "paid": paid,
+                "osm": store_name.lower(),
+                "cc": country,
+                "dt": "En ligne"
             })
-        return res
+        return found[:10]
 
-    try:
-        clean_q = re.sub(r'^[A-Z]?\s*\d{4,7}\s+', '', q, flags=re.I)
-        clean_q = re.sub(r'\b(\d+\s?[x×*]\s?)?\d+(?:[.,]\d+)?\s*(kg|g|gr|l|ml|cl)\b', '', clean_q, flags=re.I).strip()
-        req_words = extract_food_words(clean_q)
+    # 1. BRAVE SEARCH API (2000/mois)
+    brave_key = os.environ.get("BRAVE_API_KEY")
+    if brave_key:
+        try:
+            url = "https://search.brave." + "com/res/v1/web/search?q=" + urllib.parse.quote(query_str) + "&count=10"
+            req = urllib.request.Request(url, headers={"X-Subscription-Token": brave_key, "Accept": "application/json"})
+            with urllib.request.urlopen(req, timeout=7) as r:
+                res = json.loads(r.read().decode()).get("web", {}).get("results", [])
+                parsed = parse_web_snippets(res)
+                if parsed: return jsonify(parsed)
+        except Exception:
+            pass  # Quota épuisé ou erreur -> passe à l'API suivante
 
-        url_off = "https://world." + "openfoodfacts.org/cgi/search.pl?search_terms=" + urllib.parse.quote(clean_q) + "&search_simple=1&action=process&json=1&page_size=15&fields=code,product_name,brands,quantity,categories_tags"
-        req = urllib.request.Request(url_off, headers=headers)
-        with urllib.request.urlopen(req, timeout=8) as resp:
-            prods = json.loads(resp.read().decode()).get("products", [])
+    # 2. GOOGLE CUSTOM SEARCH (100/jour)
+    g_key, g_cx = os.environ.get("GOOGLE_API_KEY"), os.environ.get("GOOGLE_CX")
+    if g_key and g_cx:
+        try:
+            url = "https://www.googleapis." + f"com/customsearch/v1?key={g_key}&cx={g_cx}&q=" + urllib.parse.quote(query_str) + "&num=10"
+            req = urllib.request.Request(url)
+            with urllib.request.urlopen(req, timeout=7) as r:
+                res = json.loads(r.read().decode()).get("items", [])
+                parsed = parse_web_snippets(res)
+                if parsed: return jsonify(parsed)
+        except Exception:
+            pass
 
-        codes_meta, detected_category = {}, None
-        for pr in prods:
-            code = str(pr.get("code") or "").strip()
-            if not code: continue
-            if not detected_category and pr.get("categories_tags"):
-                detected_category = pr["categories_tags"][-1]
-            title = f"{pr.get('brands','')} {pr.get('product_name',clean_q)}".strip()
-            codes_meta[code] = {"title": title, "qty_txt": f"{title} {pr.get('quantity','')}"}
+    # 3. SERPER.DEV (2500 crédits)
+    serper_key = os.environ.get("SERPER_API_KEY")
+    if serper_key:
+        try:
+            url = "https://google." + "serper.dev/search"
+            payload = json.dumps({"q": query_str, "gl": country.lower(), "hl": "fr", "num": 10}).encode()
+            req = urllib.request.Request(url, data=payload, headers={"X-API-KEY": serper_key, "Content-Type": "application/json"})
+            with urllib.request.urlopen(req, timeout=7) as r:
+                res = json.loads(r.read().decode()).get("organic", [])
+                parsed = parse_web_snippets(res)
+                if parsed: return jsonify(parsed)
+        except Exception:
+            pass
 
-        offers = fetch_prices_for_codes(codes_meta, req_words)
+    # 4. SERPAPI (250/mois)
+    serpapi_key = os.environ.get("SERPAPI_KEY")
+    if serpapi_key:
+        try:
+            url = "https://serpapi." + f"com/search.json?q={urllib.parse.quote(query_str)}&api_key={serpapi_key}&num=10"
+            req = urllib.request.Request(url)
+            with urllib.request.urlopen(req, timeout=7) as r:
+                res = json.loads(r.read().decode()).get("organic_results", [])
+                parsed = parse_web_snippets(res)
+                if parsed: return jsonify(parsed)
+        except Exception:
+            pass
 
-        if len(offers) < 3 and detected_category:
-            url_cat = "https://world." + "openfoodfacts.org/api/v2/search?categories_tags=" + urllib.parse.quote(detected_category) + "&countries_tags_en=france,belgium&page_size=20&fields=code,product_name,brands,quantity"
-            req_c = urllib.request.Request(url_cat, headers=headers)
-            with urllib.request.urlopen(req_c, timeout=8) as resp_c:
-                cat_prods = json.loads(resp_c.read().decode()).get("products", [])
-            cat_meta = {}
-            for pr in cat_prods:
-                code = str(pr.get("code") or "").strip()
-                if code and code not in codes_meta:
-                    title = f"{pr.get('brands','')} {pr.get('product_name','')}".strip()
-                    cat_meta[code] = {"title": title, "qty_txt": f"{title} {pr.get('quantity','')}"}
-            offers.extend(fetch_prices_for_codes(cat_meta, req_words))
-    except Exception:
-        pass
-    return jsonify(offers)
+    return jsonify([])
+
 
 @app.route("/api/import_pdf", methods=["POST"])
 def api_import_pdf():
