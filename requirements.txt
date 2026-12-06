@@ -2,3 +2,4 @@ flask
 requests
 gunicorn
 pypdf
+beautifulsoup4
